@@ -316,25 +316,33 @@ function prepararCaras() {
   };
   siguiente();
 }
-// Cabeza viva: mira al pincel mientras pintas y, si no, mira a su alrededor cada tanto (hueso head.x del modelo)
-let cabeza = null, cabezaLista = false, mirarSola = {x: 0, y: 0}, proximaMirada = 0;
-const cabezaBase = new THREE.Quaternion(), giroCabeza = new THREE.Quaternion(), mirada = new THREE.Euler(), vCabeza = new THREE.Vector3();
+// Cabeza viva: mira al pincel mientras pintas y, si no, mira a su alrededor cada tanto (hueso head.x del modelo).
+// La dirección se calcula en el espacio del hueso, así no importa hacia dónde gira la estatua ni cómo está armado el hueso.
+let cabeza = null, cabezaLista = false, mirarSola = null, proximaMirada = 0;
+const cabezaBase = new THREE.Quaternion(), giroCabeza = new THREE.Quaternion(), giroMeta = new THREE.Quaternion(), qInv = new THREE.Quaternion();
+const vCabeza = new THREE.Vector3(), vFrente = new THREE.Vector3(), vMeta = new THREE.Vector3(), SIN_GIRO = new THREE.Quaternion();
 function moverCabeza(dt, animo) {
   if (!cabeza) return;
   if (animo || !cabezaLista) { cabezaBase.copy(cabeza.quaternion); cabezaLista = true; } // la animación ya la puso en su pose
   else cabeza.quaternion.copy(cabezaBase);
-  let tx = mirarSola.x, ty = mirarSola.y;
-  if (mirarA) {
-    const d = mirarA.clone().sub(figura.worldToLocal(cabeza.getWorldPosition(vCabeza)));
-    ty = THREE.MathUtils.clamp(-d.x * .9, -.6, .6); // the bone turns the other way round
-    tx = THREE.MathUtils.clamp(-d.y * .45, -.1, .45);
-  } else if (performance.now() > proximaMirada) {
+  if (!mirarA && performance.now() > proximaMirada) {
     proximaMirada = performance.now() + 2000 + Math.random() * 3500;
-    mirarSola = Math.random() < .4 ? {x: 0, y: 0} : {x: (Math.random() - .4) * .25, y: (Math.random() - .5) * .7};
+    mirarSola = Math.random() < .4 ? null : new THREE.Vector3((Math.random() - .5) * 3, .9 + (Math.random() - .3) * .8, 2.5);
   }
-  const f = Math.min(1, dt * 6);
-  mirada.set(mirada.x + (tx - mirada.x) * f, mirada.y + (ty - mirada.y) * f, 0);
-  cabeza.quaternion.multiply(giroCabeza.setFromEuler(mirada));
+  const meta = mirarA || mirarSola; // en el espacio de la figura
+  giroMeta.identity();
+  if (meta) {
+    cabeza.updateWorldMatrix(true, false);
+    cabeza.getWorldPosition(vCabeza);
+    cabeza.getWorldQuaternion(qInv).invert();
+    vFrente.set(0, 0, 1).transformDirection(figura.matrixWorld).applyQuaternion(qInv);       // hacia dónde mira ahora
+    vMeta.copy(meta).applyMatrix4(figura.matrixWorld).sub(vCabeza).normalize().applyQuaternion(qInv); // hacia dónde tiene que mirar
+    giroMeta.setFromUnitVectors(vFrente, vMeta);
+    const angulo = 2 * Math.acos(Math.min(1, Math.abs(giroMeta.w)));
+    if (angulo > .6) giroMeta.slerpQuaternions(SIN_GIRO, giroMeta.clone(), .6 / angulo); // gira la cabeza, no el cuello entero
+  }
+  giroCabeza.slerp(giroMeta, Math.min(1, dt * 6));
+  cabeza.quaternion.multiply(giroCabeza);
 }
 
 // Costuras: alrededor de cada pieza de la textura hay fondo, y la tarjeta de video lo mezcla en los bordes.
