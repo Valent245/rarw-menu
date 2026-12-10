@@ -3,6 +3,11 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 // Adapted from the artifact "Pinta la estatua 3D". three.js is served from vendor/ (no CDN).
 
 const vista = document.getElementById('vista'), estado = document.getElementById('estado');
+// Modo pantalla (app "mascota" del kiosco): solo mirar. Sin tocar, sin guardar; sigue a la nube por el panel.
+// Con ?recuadro es la mascota del recuadro del inicio (apps/menu/matriz.js): 128x64, la dibuja quien la llama.
+const recuadro = new URLSearchParams(location.search).has('recuadro');
+const pantalla = !!window.RARW_PANTALLA || recuadro;
+if (pantalla) vista.style.pointerEvents = 'none';
 let avisoTimer;
 function aviso(texto = '', fijo = false) {
   clearTimeout(avisoTimer);
@@ -61,6 +66,7 @@ texPed.colorSpace = THREE.SRGBColorSpace;
 const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(.85, .95, .3, 8), psx(new THREE.MeshLambertMaterial({map: texPed})));
 pedestal.position.y = -1.45;
 figura.add(pedestal);
+if (recuadro) pedestal.visible = false; // en el recuadro camina: el pedestal no la sigue
 
 // Una capa de pintura por material original (las mallas que comparten material comparten capa)
 const TAM_CAPA = 1024, ANCHO_CAPA = TAM_CAPA * 2; // mitad izquierda y derecha del modelo
@@ -183,10 +189,31 @@ function encajar() {
 }
 
 let mezclador = null, envoltorio = null;
+// Clips por nombre: Idle de base, Feliz de vez en cuando y al soltar el pincel, Caminar en el paseo del recuadro.
+// Un modelo sin esos nombres se queda con su Idle (o su primer clip) y nada más.
+let acciones = {}, clipActual = null, proximoFeliz = 0, pasoNatural = 0;
+const azarEntre = (a, b) => a + Math.random() * (b - a);
+function prepararClips(clips) {
+  acciones = {};
+  for (const c of clips) acciones[c.name] = mezclador.clipAction(c);
+  acciones.Idle = acciones.Idle || mezclador.clipAction(clips.find(c => /idle/i.test(c.name)) || clips[0]);
+  if (acciones.Feliz) { acciones.Feliz.setLoop(THREE.LoopOnce, 1); acciones.Feliz.clampWhenFinished = true; }
+  mezclador.addEventListener('finished', e => { if (e.action === acciones.Feliz && clipActual === 'Feliz') ponerClip('Idle'); });
+  acciones.Idle.play(); clipActual = 'Idle';
+  proximoFeliz = performance.now() + azarEntre(20000, 40000);
+}
+function ponerClip(nombre, fundido = .4) {
+  const a = acciones[nombre];
+  if (!a || nombre === clipActual) return;
+  a.reset().play();
+  acciones[clipActual]?.crossFadeTo(a, fundido, false);
+  clipActual = nombre;
+  if (nombre === 'Feliz') proximoFeliz = performance.now() + azarEntre(20000, 40000);
+}
 function limpiar() {
   for (const p of piezas) { [].concat(p.material).forEach(m => m.dispose()); if (!p.isSkinnedMesh) p.geometry.dispose(); }
   if (mezclador) mezclador.stopAllAction();
-  mezclador = envoltorio = null;
+  mezclador = envoltorio = null; acciones = {}; clipActual = null; pasoNatural = 0;
   for (const c of capas.values()) c.tex.dispose();
   capas = new Map();
   textos.length = 0; listarTextos();
@@ -217,11 +244,12 @@ function mostrar(raiz, {girar = 0, clips = []} = {}) {
     envoltorio.add(raiz);
     grupo.add(envoltorio);
     mezclador = new THREE.AnimationMixer(raiz);
-    const clip = clips.find(c => /idle/i.test(c.name)) || clips[0];
-    mezclador.clipAction(clip).play();
+    prepararClips(clips);
     mezclador.update(0);
     if (girar) raiz.rotation.x += girar;
     encajarAnimado();
+    // el clip Caminar avanza 1,45 m por vuelta (se le quitó el avance al exportarlo): el paseo va a esa velocidad
+    if (acciones.Caminar) pasoNatural = 1.45 * envoltorio.scale.x / acciones.Caminar.getClip().duration;
   } else {
     limpiar();
     const nuevas = hornear(raiz);
@@ -276,10 +304,15 @@ function reaccionar(q) {
   carasApi.reaccion(k);
 }
 // Al soltar el pincel sonríe un momento y vuelve a su cara de siempre
-function soltarReaccion(sonrisa = true) { zona = ultimoToque = mirarA = null; if (carasApi) carasApi.soltar(sonrisa); }
+function soltarReaccion(sonrisa = true) {
+  zona = ultimoToque = mirarA = null;
+  if (carasApi) carasApi.soltar(sonrisa);
+  if (sonrisa) ponerClip('Feliz');
+}
 function prepararCaras() {
   carasApi = null;
-  cabeza = figura.getObjectByName('headx') || figura.getObjectByName('head.x') || null;
+  // three.js quita los ":" de los nombres: mixamorig:Head llega como mixamorigHead (headx era el del rig anterior)
+  cabeza = figura.getObjectByName('mixamorigHead') || figura.getObjectByName('headx') || figura.getObjectByName('head.x') || null;
   cabezaLista = false;
   clearTimeout(temporizadorCaras);
   const cara = materiales('girl_face').find(m => m.map);
@@ -316,7 +349,7 @@ function prepararCaras() {
   };
   siguiente();
 }
-// Cabeza viva: mira al pincel mientras pintas y, si no, mira a su alrededor cada tanto (hueso head.x del modelo).
+// Cabeza viva: mira al pincel mientras pintas y, si no, mira a su alrededor cada tanto (hueso mixamorig:Head del modelo).
 // La dirección se calcula en el espacio del hueso, así no importa hacia dónde gira la estatua ni cómo está armado el hueso.
 let cabeza = null, cabezaLista = false, mirarSola = null, proximaMirada = 0;
 const cabezaBase = new THREE.Quaternion(), giroCabeza = new THREE.Quaternion(), giroMeta = new THREE.Quaternion(), qInv = new THREE.Quaternion();
@@ -545,8 +578,9 @@ document.getElementById('pausa').onclick = e => {
   e.currentTarget.setAttribute('aria-label', pausado ? 'Seguir la animación' : 'Pausar la animación');
 };
 
-// Personaje por defecto (exportado del .blend sin el contorno)
-fetch('estatua.glb').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
+// Personaje por defecto (exportado del .blend sin el contorno; esqueleto y clips de Mixamo).
+// Subir ?v= al cambiar el modelo: Telegram puede guardar el viejo en caché.
+fetch('estatua.glb?v=16').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
   const raiz = await leerGLB(buf);
   if (!piezas.length) mostrar(raiz, {clips: raiz.animations});
   if (nube) await cargarNube();
@@ -818,7 +852,8 @@ function pintarHasta(x, y) {
 let zoom = 1;
 const foco = new THREE.Vector2(0, 0);
 function colocarCamara() {
-  const base = Math.max(6, 3.5 / camera.aspect);
+  const base = recuadro ? 4.6 : Math.max(6, 3.5 / camera.aspect); // en el recuadro, más cerca: la figura llena el alto
+  if (recuadro) foco.y = .1;
   camera.position.set(foco.x, foco.y + .35 / zoom, base / zoom);
   camera.lookAt(foco.x, foco.y, 0);
   camera.updateProjectionMatrix();
@@ -913,10 +948,11 @@ for (const ev of ['pointerup','pointercancel']) vista.addEventListener(ev, e => 
 // Resolución baja (~330 líneas, como la PS1) escalada con píxeles nítidos
 new ResizeObserver(() => {
   const w = vista.clientWidth, h = vista.clientHeight;
-  const pr = Math.min(devicePixelRatio, 330 / h);
+  const pr = recuadro ? 1 : Math.min(devicePixelRatio, (pantalla ? 240 : 330) / h); // en el teléfono del kiosco, 240 líneas: menos trabajo
   renderer.setPixelRatio(pr);
   renderer.setSize(w, h);
-  snap.value.set(w*pr/4, h*pr/4);
+  const r = recuadro ? 2 : 4; // en 128x64 la rejilla de la PS1 tiene que ser más fina
+  snap.value.set(w*pr/r, h*pr/r);
   camera.aspect = w / h;
   colocarCamara();
 }).observe(vista);
@@ -924,15 +960,52 @@ new ResizeObserver(() => {
 let antes = performance.now(), enVista = true;
 function cuadro() {
   const ahora = performance.now(), dt = Math.min((ahora - antes) / 1000, .1);
+  if (pantalla && !recuadro && ahora - antes < 30) return; // a lo sumo 30 cuadros por segundo en el kiosco
   antes = ahora;
+  if (recuadro) pasear(dt, ahora);
   const animo = !!mezclador && !pausado && !(activo && (activo.modo === 'pintar' || activo.modo === 'texto')); // se queda quieta mientras pintas
   quitarGiroCabeza();
+  if (animo && clipActual === 'Idle' && ahora > proximoFeliz) ponerClip('Feliz');
   if (animo) mezclador.update(dt);
   moverCabeza(dt);
   volcarCapas();
   renderer.render(scene, camera);
 }
-function bucle() { antes = performance.now(); renderer.setAnimationLoop(enVista && !document.hidden ? cuadro : null); }
+function bucle() { antes = performance.now(); renderer.setAnimationLoop(enVista && !document.hidden && !recuadro ? cuadro : null); }
+// En el recuadro casi siempre está quieta en el centro; cada tanto gira un poco y vuelve, o camina hacia un costado
+// mirando hacia donde va, se queda un rato y regresa. Al caminar usa el clip Caminar, un poco más lento que el
+// original (RITMO) y avanzando a la misma velocidad que sus pies; sin ese clip, un rebote con balanceo.
+const paseo = {modo: 'quieta', hasta: 0, x: 0, meta: 0, giro: 0, giroMeta: 0};
+const RITMO = .7;
+function pasear(dt, ahora) {
+  const p = paseo;
+  if (!p.hasta) p.hasta = ahora + azarEntre(8000, 15000);
+  if (p.modo === 'quieta' && ahora > p.hasta) {
+    if (p.x === 0 && Math.random() < .5) { p.modo = 'girar'; p.giroMeta = (Math.random() < .5 ? -1 : 1) * azarEntre(.5, .8); p.hasta = ahora + 2500; }
+    else { p.modo = 'caminar'; p.meta = p.x !== 0 ? 0 : (Math.random() < .5 ? -1 : 1) * azarEntre(1.4, 2.2); }
+  }
+  if (p.modo === 'girar' && ahora > p.hasta) { p.modo = 'quieta'; p.giroMeta = 0; p.hasta = ahora + azarEntre(15000, 35000); }
+  let camina = false;
+  if (p.modo === 'caminar') {
+    const d = p.meta - p.x, v = (pasoNatural ? pasoNatural * RITMO : .7) * dt;
+    p.giroMeta = Math.sign(d) * Math.PI / 2;
+    if (Math.abs(d) <= v) { p.x = p.meta; p.modo = 'quieta'; p.giroMeta = 0; p.hasta = ahora + (p.x ? azarEntre(5000, 10000) : azarEntre(15000, 35000)); }
+    else if (Math.abs(p.giro - p.giroMeta) < .3) { p.x += Math.sign(d) * v; camina = true; } // primero se da vuelta, después camina
+  }
+  p.giro += (p.giroMeta - p.giro) * Math.min(1, dt * 4);
+  if (acciones.Caminar) {
+    acciones.Caminar.timeScale = RITMO;
+    if (camina !== (clipActual === 'Caminar')) ponerClip(camina ? 'Caminar' : 'Idle', .25);
+    figura.position.set(p.x, 0, 0);
+    figura.rotation.set(0, p.giro, 0);
+    return;
+  }
+  const fase = ahora / 170, rebote = camina;
+  figura.position.set(p.x, rebote ? Math.abs(Math.sin(fase)) * .07 : 0, 0);
+  figura.rotation.set(0, p.giro, rebote ? Math.sin(fase) * .05 : 0);
+}
+// el recuadro pide cada cuadro y copia el lienzo enseguida (WebGL lo borra después de mostrarlo)
+if (recuadro) { window.mascotaCuadro = () => { cuadro(); return renderer.domElement; }; window.mascotaPaseo = paseo; }
 new IntersectionObserver(([e]) => { enVista = e.isIntersecting; bucle(); }).observe(vista);
 document.addEventListener('visibilitychange', bucle);
 bucle();
@@ -941,13 +1014,14 @@ const tg = window.Telegram?.WebApp;
 if (tg?.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes();
 
 // ---------- Nube: el muñeco (ropa, pintura y textos) se guarda y se ve igual para todos (ver nube-estatua/) ----------
-const nube = window.RARW_NUBE || null;
+const nube = pantalla ? {url: '/api/mascota', t: ''} : window.RARW_NUBE || null;
+let revNube = null;
 let cargandoNube = !!nube, guardarTimer = 0, ultimoGuardado = 0, sinGuardar = false;
 function marcarGuardado(t) { const g = document.getElementById('guardado'); g.textContent = t; g.hidden = !t; }
 const urlEstado = () => nube.url + '/estado?t=' + encodeURIComponent(nube.t);
 const SIN_PERMISO = 'Tu acceso venció: escribí /menu al bot';
 function cambio() {
-  if (!nube || cargandoNube) return;
+  if (!nube || cargandoNube || pantalla) return;
   sinGuardar = true;
   marcarGuardado('Sin guardar…');
   clearTimeout(guardarTimer);
@@ -995,14 +1069,33 @@ async function cargarNube() {
     const r = await fetch(urlEstado());
     if (r.status === 401) return marcarGuardado(SIN_PERMISO);
     if (!r.ok) throw new Error(r.status);
-    const {estado} = await r.json();
+    const {rev, estado} = await r.json();
+    revNube = rev;
     if (estado) await aplicarEstado(estado);
     marcarGuardado('Guardado ✓');
   } catch (e) {
     marcarGuardado('Sin conexión: no se pudo cargar el muñeco');
   } finally {
     cargandoNube = false;
+    if (pantalla) { marcarGuardado(''); setInterval(seguirNube, 5000); }
   }
+}
+// Pantalla: cada 5 s pregunta (el panel guarda 4 s: un cambio llega en menos de 10 s) si cambió; si cambió, borra y aplica el estado nuevo (mismas capas y texturas)
+let siguiendo = false;
+async function seguirNube() {
+  if (siguiendo) return;
+  siguiendo = true;
+  try {
+    const r = await fetch(urlEstado() + '&rev=' + encodeURIComponent(revNube));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.igual || d.rev === revNube) return;
+    borrar();
+    if (d.estado) await aplicarEstado(d.estado);
+    else aplicarEstado({});
+    revNube = d.rev;
+  } catch (e) { // sin red: queda como estaba y vuelve a probar en 5 s
+  } finally { siguiendo = false; }
 }
 async function aplicarEstado(e) {
   const off = new Set(e.ropaOff || []);
