@@ -72,6 +72,12 @@
   #filaTexto { display: flex; width: 100%; }
   #textoValor { font: inherit; flex: 1; padding: 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.3); background: transparent; color: inherit; }
   #ajustes { display: contents; }
+  #listaTextos { list-style: none; margin: 0; padding: 0; width: 100%; font-size: 13px; }
+  #listaTextos li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+  #listaTextos .vacio { color: var(--tg-theme-hint-color, #888); justify-content: center; padding: 6px 0; }
+  #listaTextos .muestra { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 3px; }
+  #listaTextos .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #listaTextos button { flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 8px; font-size: 16px; background: rgba(128,128,128,.15); }
   #ajustes[hidden] { display: none; }
   #barra label { padding: 0; font-size: 13px; width: 100%; justify-content: center; border-top: 0; }
   #tam { flex: 1; max-width: 260px; height: 32px; }
@@ -105,9 +111,10 @@
     <div id="confirmar" hidden>¿Borrar toda la pintura? <button type="button" class="b on" id="siBorrar">Sí, borrar</button><button type="button" class="b" id="noBorrar">No</button></div>
     <div id="filaTexto" hidden><input id="textoValor" maxlength="40" placeholder="Escribe y toca la figura" aria-label="Texto a poner"></div>
     <div id="ajustes">
-      <label>Color <input type="color" id="libre" value="#e53935"></label>
-      <label>Pincel <input type="range" id="tam" min="3" max="12" value="3"></label>
+      <label id="filaColor">Color <input type="color" id="libre" value="#e53935"></label>
+      <label><span id="nombreTam">Pincel</span> <input type="range" id="tam" min="3" max="12" value="3"></label>
     </div>
+    <ul id="listaTextos" hidden></ul>
   </div>
 </div>
 <form id="f"></form>
@@ -228,7 +235,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=11").catch(() => {
+  setTimeout(() => import("./estatua.js?v=12").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }

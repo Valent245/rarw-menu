@@ -74,7 +74,8 @@ function capaDe(m) {
   tex.flipY = false;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.magFilter = THREE.NearestFilter;
-  const capa = {cv, ctx, img: ctx.createImageData(ANCHO_CAPA, TAM_CAPA), tex, sucia: null};
+  // img es lo que se ve; pint (pintura) y txt (textos) se crean solo cuando la capa recibe su primer texto
+  const capa = {cv, ctx, img: ctx.createImageData(ANCHO_CAPA, TAM_CAPA), tex, sucia: null, pint: null, txt: null};
   capas.set(m.uuid, capa);
   return capa;
 }
@@ -188,6 +189,7 @@ function limpiar() {
   mezclador = envoltorio = null;
   for (const c of capas.values()) c.tex.dispose();
   capas = new Map();
+  textos.length = 0; listarTextos();
   grupo.clear();
 }
 function mostrar(raiz, {girar = 0, clips = []} = {}) {
@@ -424,7 +426,8 @@ function rellenarBordes() {
 }
 
 function borrar() {
-  for (const c of capas.values()) { c.img.data.fill(0); c.ctx.clearRect(0, 0, ANCHO_CAPA, TAM_CAPA); c.tex.needsUpdate = true; }
+  for (const c of capas.values()) { c.img.data.fill(0); c.pint = c.txt = null; c.ctx.clearRect(0, 0, ANCHO_CAPA, TAM_CAPA); c.tex.needsUpdate = true; }
+  textos.length = 0; listarTextos();
   for (const p of piezas) { p.geometry.attributes.color.array.set(p.userData.base); p.geometry.attributes.color.needsUpdate = true; }
 }
 
@@ -522,10 +525,12 @@ for (const b of botonesCat) b.onclick = () => {
   document.getElementById('iconos').scrollLeft = 0;
   actualizarAjustes();
 };
-// Color y tamaño solo se ven con la herramienta Pincel o Texto elegida
+// Tamaño con Pincel, Borrador y Texto; color con Pincel y Texto; la fila y la lista de textos solo con Texto
 function actualizarAjustes() {
-  document.getElementById('ajustes').hidden = !document.querySelector('[data-cat="pincel"]').classList.contains('on')
-    || document.getElementById('borrador').classList.contains('on') || !confirmar.hidden;
+  const enPincel = document.querySelector('[data-cat="pincel"]').classList.contains('on') && confirmar.hidden;
+  document.getElementById('ajustes').hidden = !enPincel;
+  document.getElementById('filaColor').hidden = herramienta === 'borrador';
+  document.getElementById('filaTexto').hidden = document.getElementById('listaTextos').hidden = !(enPincel && herramienta === 'texto');
 }
 let reaccionRopa = null;
 let pausado = false;
@@ -547,7 +552,6 @@ const color = new THREE.Color('#e53935');
 let colorBytes = [0xe5, 0x39, 0x35];
 function elegir(hex) {
   color.set(hex);
-  if (borrando) ponerBorrador(false); // elegir un color vuelve al pincel
   colorBytes = [parseInt(hex.slice(1,3),16), parseInt(hex.slice(3,5),16), parseInt(hex.slice(5,7),16)];
 }
 document.getElementById('libre').oninput = e => elegir(e.target.value);
@@ -582,10 +586,10 @@ function tocar(x, y) {
 }
 // Pinta en la capa de textura todos los píxeles cuyo punto 3D (en la pose de reposo) cae dentro del pincel.
 // Se recorre solo los triángulos cercanos y se rasterizan en el espacio UV.
-function pintarTextura(g, p, r, nh, prueba = null) {
+function pintarTextura(g, p, r, nh, prueba = null, col = colorBytes) {
   const pos = g.attributes.position.array, uv = g.attributes.uvPintura.array, idx = g.index ? g.index.array : null;
   const tris = idx ? idx.length / 3 : pos.length / 9, r2 = r*r, SW = ANCHO_CAPA, SH = TAM_CAPA;
-  const [cr, cg, cb] = colorBytes;
+  const [cr, cg, cb] = col;
   for (let t = 0; t < tris; t++) {
     const a = idx ? idx[t*3] : t*3, b = idx ? idx[t*3+1] : t*3+1, c = idx ? idx[t*3+2] : t*3+2;
     const ax = pos[a*3], ay = pos[a*3+1], az = pos[a*3+2], bx = pos[b*3], by = pos[b*3+1], bz = pos[b*3+2], cx = pos[c*3], cy = pos[c*3+1], cz = pos[c*3+2];
@@ -604,6 +608,8 @@ function pintarTextura(g, p, r, nh, prueba = null) {
     const lado = Math.min(Math.hypot(u1-u0, v1-v0), Math.hypot(u2-u1, v2-v1), Math.hypot(u0-u2, v0-v2));
     const marg = -Math.min(.5, 1.5 / Math.max(lado, 1e-3)); // se pasa un poco del borde para no dejar costuras
     const d = capa.img.data;
+    if (prueba && !capa.txt) { capa.pint = d.slice(); capa.txt = new Uint8ClampedArray(d.length); } // primer texto de esta capa
+    const base = capa.pint || d, tx = capa.txt;
     let pintado = false;
     for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
       const px = x + .5, py = y + .5;
@@ -612,8 +618,12 @@ function pintarTextura(g, p, r, nh, prueba = null) {
       const qx = ax*w0 + bx*w1 + cx*w2 - p.x, qy = ay*w0 + by*w1 + cy*w2 - p.y, qz = az*w0 + bz*w1 + cz*w2 - p.z;
       if (prueba ? !prueba(qx, qy, qz) : qx*qx + qy*qy + qz*qz > r2) continue;
       const k = (y*SW + x)*4;
-      if (borrando && !prueba) d[k+3] = 0; // borrador: deja ver otra vez el modelo
-      else { d[k] = cr; d[k+1] = cg; d[k+2] = cb; d[k+3] = 255; }
+      if (prueba) { tx[k] = d[k] = cr; tx[k+1] = d[k+1] = cg; tx[k+2] = d[k+2] = cb; tx[k+3] = d[k+3] = 255; } // texto, encima de todo
+      else {
+        if (borrando) base[k+3] = 0; // borrador: deja ver otra vez el modelo (los textos se borran desde su lista)
+        else { base[k] = cr; base[k+1] = cg; base[k+2] = cb; base[k+3] = 255; }
+        if (tx) { const o = tx[k+3] ? tx : base; d[k] = o[k]; d[k+1] = o[k+1]; d[k+2] = o[k+2]; d[k+3] = o[k+3]; }
+      }
       pintado = true;
     }
     if (pintado) {
@@ -681,11 +691,11 @@ function mascaraTexto(txt) {
   ctx.fillText(txt, 4, cv.height / 2);
   return {a: ctx.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height};
 }
-function estamparTexto({o, pL, nL}, txt) {
-  const mk = mascaraTexto(txt);
+// t: {txt, col, hex, altoW, derW, q} — se guarda para poder rehacer los textos al borrar uno
+function estamparTexto(t) {
+  const mk = t.mk || (t.mk = mascaraTexto(t.txt));
+  const {o, pL, nL} = t.q, derW = t.derW, altoW = t.altoW, anchoW = altoW * mk.w / mk.h;
   const pW = pL.clone().applyMatrix4(o.matrixWorld), nW = nL.clone().transformDirection(o.matrixWorld);
-  const derW = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-  const altoW = document.getElementById("tam").value / 1000 * 10 / Math.sqrt(zoom) /* más chico cuanto más cerca */, anchoW = altoW * mk.w / mk.h;
   let alguno = false;
   for (const m of piezas) {
     if (!m.geometry.attributes.uvPintura || !m.visible || !!m.userData.ropa !== !!o.userData.ropa) continue;
@@ -704,50 +714,66 @@ function estamparTexto({o, pL, nL}, txt) {
       const sx = (qx*der.x + qy*der.y + qz*der.z) / (2*hw) + .5, sy = .5 - (qx*arr.x + qy*arr.y + qz*arr.z) / (2*hh);
       if (sx < 0 || sx >= 1 || sy < 0 || sy >= 1) return false;
       return mk.a[((sy * mk.h | 0) * mk.w + (sx * mk.w | 0)) * 4 + 3] > 110;
-    });
+    }, t.col);
     alguno = true;
   }
   if (!alguno) aviso('Este modelo no tiene UV: el texto no se puede poner');
 }
-let modoTexto = false;
-const botonTexto = document.getElementById('texto'), filaTexto = document.getElementById('filaTexto'), campoTexto = document.getElementById('textoValor');
-let borrando = false;
-const botonBorrador = document.getElementById('borrador');
-const botonPincel = document.getElementById('modoPincel');
-function marcarPincel() { // el pincel queda marcado cuando no hay borrador ni texto
-  const on = !borrando && !modoTexto;
-  botonPincel.classList.toggle('on', on);
-  botonPincel.setAttribute('aria-pressed', on);
+// ---------- Herramientas: una sola activa; el botón resaltado siempre es la herramienta en uso ----------
+// (antes cada botón alternaba encendido/apagado: un doble toque o tocar el que ya estaba elegido cambiaba de herramienta sin querer)
+let herramienta = 'pincel', modoTexto = false, borrando = false;
+const tamanos = {pincel: 3, borrador: 6, texto: 5}; // cada herramienta recuerda su tamaño
+const NOMBRE_TAM = {pincel: 'Pincel', borrador: 'Borrador', texto: 'Tamaño de letra'};
+const botonesHerr = {pincel: document.getElementById('modoPincel'), borrador: document.getElementById('borrador'), texto: document.getElementById('texto')};
+const campoTexto = document.getElementById('textoValor'), deslizTam = document.getElementById('tam');
+function elegirHerramienta(h) {
+  const cambia = h !== herramienta;
+  herramienta = h; modoTexto = h === 'texto'; borrando = h === 'borrador';
+  for (const [k, b] of Object.entries(botonesHerr)) { b.classList.toggle('on', k === h); b.setAttribute('aria-pressed', k === h); }
+  deslizTam.value = tamanos[h];
+  document.getElementById('nombreTam').textContent = NOMBRE_TAM[h];
   actualizarAjustes();
+  if (!cambia) return;
+  if (h === 'texto') { campoTexto.focus(); aviso('Escribe el texto y toca la figura; arrastra para ubicarlo y suelta para dejarlo. Se achica al acercarte.'); }
+  else if (h === 'borrador') aviso('Borrador: pasa sobre la pintura para quitarla. Los textos se borran desde su lista, en Texto.');
 }
-function ponerBorrador(on) {
-  borrando = on;
-  botonBorrador.classList.toggle('on', on);
-  botonBorrador.setAttribute('aria-pressed', on);
-  marcarPincel();
-}
-botonPincel.onclick = () => { if (modoTexto) botonTexto.click(); ponerBorrador(false); };
-botonBorrador.onclick = () => {
-  ponerBorrador(!borrando);
-  if (borrando && modoTexto) botonTexto.click();
-  if (borrando) aviso('Borrador: pasa sobre la pintura o el texto para quitarlos. El tamaño sale del pincel.');
-};
-botonTexto.onclick = () => {
-  modoTexto = !modoTexto;
-  if (modoTexto) ponerBorrador(false);
-  botonTexto.classList.toggle('on', modoTexto);
-  botonTexto.setAttribute('aria-pressed', modoTexto);
-  filaTexto.hidden = !modoTexto;
-  marcarPincel();
-  if (modoTexto) { campoTexto.focus(); aviso('Escribe el texto y toca la figura; arrastra para ubicarlo y suelta para dejarlo. El tamaño sale del pincel y se achica al acercarte.'); }
-};
+for (const [k, b] of Object.entries(botonesHerr)) b.onclick = () => elegirHerramienta(k);
+deslizTam.oninput = () => { tamanos[herramienta] = +deslizTam.value; };
 
-// Vista previa del texto: se vuelve a la capa como estaba al tocar y se estampa en el punto nuevo
+// Cada texto puesto queda en una lista para borrarlo solo a él
+const textos = [];
+const TODA = {x0: 0, y0: 0, x1: ANCHO_CAPA - 1, y1: TAM_CAPA - 1};
+function rehacerTextos() { // la pintura sigue intacta debajo; se vuelven a estampar los textos que quedan
+  for (const c of capas.values()) if (c.txt) { c.txt.fill(0); c.img.data.set(c.pint); c.sucia = {...TODA}; }
+  for (const t of textos) estamparTexto(t);
+}
+function listarTextos() {
+  const ul = document.getElementById('listaTextos');
+  ul.replaceChildren();
+  if (!textos.length) ul.append(Object.assign(document.createElement('li'), {className: 'vacio', textContent: 'Los textos que pongas van a aparecer acá.'}));
+  for (const t of textos) {
+    const li = document.createElement('li'), b = document.createElement('button');
+    const muestra = Object.assign(document.createElement('span'), {className: 'muestra'});
+    muestra.style.background = t.hex;
+    b.type = 'button'; b.textContent = '🗑'; b.setAttribute('aria-label', 'Borrar el texto ' + t.txt);
+    b.onclick = () => { textos.splice(textos.indexOf(t), 1); rehacerTextos(); listarTextos(); };
+    li.append(muestra, Object.assign(document.createElement('span'), {className: 't', textContent: t.txt}), b);
+    ul.append(li);
+  }
+}
+listarTextos();
+
+// Vista previa del texto: se vuelve a las capas como estaban al tocar y se estampa en el punto nuevo
 function moverTexto(x, y) {
-  for (const [c, datos] of activo.copia) { c.img.data.set(datos); c.sucia = {x0: 0, y0: 0, x1: ANCHO_CAPA - 1, y1: TAM_CAPA - 1}; }
+  for (const [c, s] of activo.copia) {
+    c.img.data.set(s.img);
+    if (s.txt) c.txt.set(s.txt); else c.pint = c.txt = null;
+    c.sucia = {...TODA};
+  }
   const q = puntoEn(x, y);
+  activo.texto.q = q;
   if (!q) return; // fuera de la figura: no queda texto si se suelta ahí
-  estamparTexto(q, activo.texto);
+  estamparTexto(activo.texto);
   reaccionar(q);
 }
 
@@ -824,8 +850,10 @@ vista.addEventListener('pointerdown', e => {
     if (!txt) aviso('Primero escribe el texto');
     else {
       // El texto sigue al dedo mientras se arrastra y queda donde se suelta
-      activo.texto = txt;
-      activo.copia = new Map([...capas.values()].map(c => [c, c.img.data.slice()]));
+      activo.texto = {txt, col: [...colorBytes], hex: '#' + color.getHexString(), q: null,
+        altoW: tamanos.texto / 1000 * 10 / Math.sqrt(zoom) /* más chico cuanto más cerca */,
+        derW: new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)};
+      activo.copia = new Map([...capas.values()].map(c => [c, {img: c.img.data.slice(), txt: c.txt && c.txt.slice()}]));
       moverTexto(e.clientX, e.clientY);
     }
     activo.modo = 'texto';
@@ -856,7 +884,11 @@ vista.addEventListener('pointermove', e => {
 for (const ev of ['pointerup','pointercancel']) vista.addEventListener(ev, e => {
   punteros.delete(e.pointerId);
   if (punteros.size < 2) pellizco = null;
-  if (activo && e.pointerId === activo.id) { if (activo.modo === 'pintar' || activo.modo === 'texto') soltarReaccion(); activo = null; }
+  if (activo && e.pointerId === activo.id) {
+    if (activo.texto?.q) { textos.push(activo.texto); listarTextos(); }
+    if (activo.modo === 'pintar' || activo.modo === 'texto') soltarReaccion();
+    activo = null;
+  }
 });
 
 // Resolución baja (~330 líneas, como la PS1) escalada con píxeles nítidos
