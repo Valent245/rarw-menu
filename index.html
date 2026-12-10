@@ -191,10 +191,11 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 }
 </script>
 <script>
-// the statue loads after the menu is drawn, so the menu never waits for the 3D
+// the statue loads after the menu is drawn, so the menu never waits for the 3D.
+// Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js").catch(() => {
+  setTimeout(() => import("./estatua.js?v=2").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }
