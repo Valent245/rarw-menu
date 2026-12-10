@@ -88,6 +88,7 @@
       <button type="button" class="on" data-cat="pincel" aria-label="Pincel y texto" title="Pincel y texto">🖌</button>
       <button type="button" data-cat="ropa" aria-label="Ropa" title="Ropa">👕</button>
       <button type="button" data-cat="accesorio" aria-label="Accesorios" title="Accesorios">💍</button>
+      <button type="button" data-cat="jugar" aria-label="Jugar" title="Jugar">🎮</button>
     </div>
   </div>
   <div id="barra">
@@ -227,7 +228,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=9").catch(() => {
+  setTimeout(() => import("./estatua.js?v=10").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }

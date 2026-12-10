@@ -504,7 +504,15 @@ function ponerAccesorios(nombres) {
 }
 // Categorías a la izquierda de la figura: cada una muestra su fila de íconos abajo
 const botonesCat = document.querySelectorAll('#categorias button');
+// Jugar: las secciones del bot (el formulario) y el botón Enviar solo se ven ahí; lo marcado se conserva al cambiar
+function mostrarJugar(on) {
+  document.getElementById('f').hidden = !on;
+  const mb = window.Telegram?.WebApp?.MainButton;
+  if (mb) on ? mb.show() : mb.hide();
+}
+mostrarJugar(false);
 for (const b of botonesCat) b.onclick = () => {
+  mostrarJugar(b.dataset.cat === 'jugar');
   for (const o of botonesCat) o.classList.toggle('on', o === b);
   for (const g of document.querySelectorAll('[data-grupo]')) g.hidden = g.dataset.grupo !== b.dataset.cat;
   confirmar.hidden = true;
