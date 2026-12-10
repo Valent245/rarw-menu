@@ -465,8 +465,9 @@ function cambiarPrenda(id, e) {
 const COLUMNAS_ROPA = [
   {titulo: 'Camperas', icono: '🧥', prefijos: ['campera', 'buzo', 'saco', 'chaqueta']},
   {titulo: 'Remeras', icono: '👕', prefijos: ['remera', 'camisa', 'top', 'musculosa']},
-  {titulo: 'Shorts / Pantalones', icono: '🩳', prefijos: ['short', 'pantalon', 'jean', 'pollera', 'falda']},
-  {titulo: 'Ropa interior y medias', icono: '🧦', prefijos: ['interior', 'medias', 'media', 'corpino', 'bombacha', 'calzon']},
+  {titulo: 'Shorts / Pantal.', icono: '🩳', prefijos: ['short', 'pantalon', 'jean', 'pollera', 'falda']},
+  {titulo: 'Ropa interior', icono: '🩲', prefijos: ['interior', 'corpino', 'bombacha', 'calzon']},
+  {titulo: 'Medias', icono: '🧦', prefijos: ['medias', 'media']},
 ];
 function ponerRopa(nombres) {
   const caja = document.getElementById('columnasRopa');
