@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>RARW</title>
-<!-- Static page: no server, no phone address. The bot passes the options in ?d= and gets the answer
+<!-- Static page: no server, no phone address. The bot passes the menu and the animations in ?d= and gets the answer
      back through Telegram (sendData). Only this Telegram script is loaded. -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
@@ -20,6 +20,11 @@
   textarea { width: 100%; box-sizing: border-box; min-height: 64px; margin: 8px 0; padding: 8px; border-radius: 8px;
              border: 1px solid rgba(128,128,128,.3); background: transparent; color: inherit; font: inherit; }
   .nota { color: var(--tg-theme-hint-color, #888); font-size: 13px; }
+  .preg + .preg { border-top: 1px solid rgba(128,128,128,.18); }
+  .sub { margin-left: 14px; padding-left: 10px; border-left: 2px solid var(--tg-theme-button-color, #2481cc); }
+  .otro { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 8px; border-radius: 8px; font: inherit; color: inherit;
+          border: 1px solid rgba(128,128,128,.3); background: transparent; }
+  [hidden] { display: none !important; }
   #error { display: none; }
 </style>
 </head>
@@ -40,37 +45,93 @@ function opcion(tipo, name, value, texto, marcado) {   // textContent only: name
 }
 function seccion(titulo, ...cosas) { f.append(el("h2", { textContent: titulo }), el("div", { className: "caja" }, ...cosas)); }
 
-if (!d || !Array.isArray(d.a)) {
+// forms: questions with one answer, Sí/No and comments; picking an option shows its "Otro" field or its sub-questions
+const campos = {};   // "section|id" -> {radios, ops, otro, texto}
+function pregunta(q, s) {
+  const caja = el("div", { className: "preg" }, el("h3", { textContent: q.titulo }));
+  const nombre = `q_${s}_${q.id}`, c = campos[s + "|" + q.id] = {};
+  if (q.tipo === "comentario") {
+    c.texto = el("textarea", { maxLength: 500, placeholder: "Escribe acá (opcional)" });
+    caja.append(c.texto);
+    return caja;
+  }
+  c.ops = q.tipo === "si_no" ? [{ texto: "Sí", sub: q.si }, { texto: "No", sub: q.no }]
+                             : q.opciones.map(o => typeof o === "string" ? { texto: o } : o);
+  const extras = [];
+  c.radios = c.ops.map(o => {
+    const lab = opcion("radio", nombre, o.texto, o.texto);
+    let extra = null;
+    if (o.otro) extra = c.otro = el("input", { type: "text", className: "otro", maxLength: 500, placeholder: "Especificar" });
+    else if (o.sub && o.sub.length) extra = el("div", { className: "sub" }, ...o.sub.map(h => pregunta(h, s)));
+    if (extra) extra.hidden = true;
+    caja.append(lab, ...(extra ? [extra] : []));
+    extras.push(extra);
+    return lab.querySelector("input");
+  });
+  caja.addEventListener("change", e => {
+    if (e.target.name === nombre) c.radios.forEach((r, i) => { if (extras[i]) extras[i].hidden = !r.checked; });
+  });
+  return caja;
+}
+function recoger(lista, s, out) {   // only what is visible: the bot checks it all again against its own menu
+  for (const q of lista) {
+    const c = campos[s + "|" + q.id];
+    if (q.tipo === "comentario") { if (c.texto.value.trim()) out[q.id] = c.texto.value.trim(); continue; }
+    const i = c.radios.findIndex(r => r.checked);
+    if (i < 0) continue;
+    const o = c.ops[i];
+    out[q.id] = o.texto;
+    if (o.otro && c.otro.value.trim()) out[q.id + "__otro"] = c.otro.value.trim();
+    if (o.sub) recoger(o.sub, s, out);
+  }
+  return out;
+}
+const formularios = {};   // section index -> its top-level questions
+
+if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
   document.getElementById("error").style.display = "block";
 } else {
   const fabrica = new Set(d.f || []);
-  // Animaciones
-  const anim = [el("h3", { textContent: "Poner en el recuadro" })];
-  for (const [id, nombre] of d.a) anim.push(opcion("radio", "animacion", id, nombre, id === d.act));
-  if (d.d) {
-    const agregadas = d.a.filter(([id]) => !fabrica.has(id));
-    if (agregadas.length) {
-      anim.push(el("h3", { textContent: "Borrar" }));
-      for (const [id, nombre] of agregadas) anim.push(opcion("checkbox", "borrar", id, "🗑 " + nombre));
+  // the sections come from the bot (menu_telegram.json on the phone); this page only draws them
+  for (const sec of d.s) {
+    const cosas = [];
+    for (const o of sec.o) {
+      if (o.t && o.k !== "op") cosas.push(el("h3", { textContent: o.t }));
+      if (o.k === "animaciones") {
+        for (const [id, nombre] of d.a) cosas.push(opcion("radio", "animacion", id, nombre, id === d.act));
+      } else if (o.k === "borrar") {
+        const agregadas = d.a.filter(([id]) => !fabrica.has(id));
+        if (!agregadas.length) cosas.push(el("p", { className: "nota", textContent: "No hay animaciones agregadas" }));
+        for (const [id, nombre] of agregadas) cosas.push(opcion("checkbox", "borrar", id, "🗑 " + nombre));
+      } else if (o.k === "mensaje") {
+        cosas.push(el("textarea", { name: "mensaje", maxLength: 500, placeholder: "Escribe algo (opcional)" }));
+      } else if (o.k === "op") {
+        cosas.push(opcion("checkbox", "o", o.i, o.t));
+      } else if (o.k === "q") {
+        cosas.push(pregunta(o.q, sec.i));
+        (formularios[sec.i] = formularios[sec.i] || []).push(o.q);
+      }
     }
-    anim.push(el("h3", { textContent: "Más" }),
-              opcion("checkbox", "accion", "nueva", "➕ Agregar una nueva"),
-              opcion("checkbox", "accion", "guia", "📘 Guía para hacerlas con una IA"));
+    seccion(sec.t, ...cosas);
   }
-  seccion("🎞 Animaciones", ...anim);
-  // Mensaje
-  seccion("✉ Mensaje a la pantalla", el("textarea", { name: "mensaje", maxLength: 500, placeholder: "Escribe algo (opcional)" }));
-  // Cámara
-  if (d.d) seccion("📷 Cámara y pantalla",
-                   opcion("checkbox", "accion", "foto", "📷 Sacar una foto"),
-                   opcion("checkbox", "accion", "captura", "🖥 Ver lo que muestra la pantalla"));
-  f.append(el("p", { className: "nota", textContent: "Marca lo que quieras y toca Enviar." }));
+  const aviso = el("p", { className: "nota", textContent: "Marca lo que quieras y toca Enviar." });
+  f.append(aviso);
 
   const enviar = () => {
     const fd = new FormData(f);
     const r = { animacion: fd.get("animacion") !== d.act ? fd.get("animacion") : null,
-                borrar: fd.getAll("borrar"), acciones: fd.getAll("accion"), mensaje: (fd.get("mensaje") || "").trim() };
-    tg.sendData(JSON.stringify(r));   // closes the page; the bot answers in the chat
+                borrar: fd.getAll("borrar"), o: fd.getAll("o"), mensaje: (fd.get("mensaje") || "").trim(), r: {} };
+    for (const s in formularios) {
+      const out = recoger(formularios[s], s, {});
+      if (Object.keys(out).length) r.r[s] = out;
+    }
+    const json = JSON.stringify(r);
+    if (new TextEncoder().encode(json).length > 4096) {   // Telegram's limit for sendData
+      aviso.textContent = "⚠ Es demasiado texto para mandarlo de una vez. Acorta los comentarios o manda una sección por vez.";
+      aviso.style.color = "#e5484d";
+      return aviso.scrollIntoView();
+    }
+    tg.sendData(json);   // closes the page; the bot answers in the chat
   };
   if (tg) {
     tg.ready(); tg.expand();
