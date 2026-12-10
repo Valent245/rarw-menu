@@ -439,10 +439,11 @@ function leerGLB(buf) {
 }
 // "Borrar todo" pregunta antes, dentro de la página
 const confirmar = document.getElementById('confirmar');
-document.getElementById('borrar').onclick = () => { confirmar.hidden = !confirmar.hidden; };
-document.getElementById('noBorrar').onclick = () => { confirmar.hidden = true; };
+document.getElementById('borrar').onclick = () => { confirmar.hidden = !confirmar.hidden; actualizarAjustes(); };
+document.getElementById('noBorrar').onclick = () => { confirmar.hidden = true; actualizarAjustes(); };
 document.getElementById('siBorrar').onclick = () => {
   confirmar.hidden = true;
+  actualizarAjustes();
   borrar();
   if (!carasApi) return; // sorpresa y después contenta, como recién bañada
   carasApi.reaccion(1);
@@ -474,7 +475,8 @@ function ponerRopa(nombres) {
   caja.replaceChildren();
   for (const col of COLUMNAS_ROPA) {
     const sec = document.createElement('section');
-    sec.append(Object.assign(document.createElement('h4'), {textContent: col.titulo}));
+    const fila = Object.assign(document.createElement('div'), {className: 'fila'});
+    sec.append(Object.assign(document.createElement('h4'), {textContent: col.titulo}), fila);
     // shortcut: una prenda que no coincide con ningún prefijo va a Remeras; sumar su prefijo arriba si pasa
     const mias = nombres.filter(n => (COLUMNAS_ROPA.find(c => c.prefijos.some(p => n.startsWith(p))) || COLUMNAS_ROPA[1]) === col);
     for (const id of mias) {
@@ -482,9 +484,9 @@ function ponerRopa(nombres) {
       b.type = 'button'; b.className = 'ic on'; b.setAttribute('aria-pressed', 'true');
       b.append(col.icono, Object.assign(document.createElement('small'), {textContent: id[0].toUpperCase() + id.slice(1).replace(/_/g, ' ')}));
       b.onclick = e => cambiarPrenda(id, e);
-      sec.append(b);
+      fila.append(b);
     }
-    if (!mias.length) sec.append(Object.assign(document.createElement('p'), {className: 'pronto', textContent: 'Próximamente'}));
+    if (!mias.length) fila.append(Object.assign(document.createElement('p'), {className: 'pronto', textContent: 'Próximamente'}));
     caja.append(sec);
   }
 }
@@ -507,7 +509,13 @@ for (const b of botonesCat) b.onclick = () => {
   for (const g of document.querySelectorAll('[data-grupo]')) g.hidden = g.dataset.grupo !== b.dataset.cat;
   confirmar.hidden = true;
   document.getElementById('iconos').scrollLeft = 0;
+  actualizarAjustes();
 };
+// Color y tamaño solo se ven con la herramienta Pincel o Texto elegida
+function actualizarAjustes() {
+  document.getElementById('ajustes').hidden = !document.querySelector('[data-cat="pincel"]').classList.contains('on')
+    || document.getElementById('borrador').classList.contains('on') || !confirmar.hidden;
+}
 let reaccionRopa = null;
 let pausado = false;
 document.getElementById('pausa').onclick = e => {
@@ -699,6 +707,7 @@ function marcarPincel() { // el pincel queda marcado cuando no hay borrador ni t
   const on = !borrando && !modoTexto;
   botonPincel.classList.toggle('on', on);
   botonPincel.setAttribute('aria-pressed', on);
+  actualizarAjustes();
 }
 function ponerBorrador(on) {
   borrando = on;

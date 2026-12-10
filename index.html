@@ -55,12 +55,13 @@
   .ic small { font-size: 10px; }
   .ic.on { background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
   /* clothes: 5 columns side by side (jackets, tops, shorts/trousers, underwear, socks), garments stacked in each */
-  #columnasRopa { flex: 0 0 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-  #columnasRopa section { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
-  #columnasRopa h4 { margin: 0; font-size: 10px; overflow-wrap: anywhere; font-weight: 600; text-align: center; min-height: 28px; color: var(--tg-theme-hint-color, #888); }
-  #columnasRopa .ic { width: auto; height: 54px; font-size: 22px; }
-  #columnasRopa .pronto { padding: 8px 0; font-size: 8px; letter-spacing: -.3px; text-align: center; }
-  #columnasRopa .ic small { font-size: 9px; }
+  #columnasRopa { flex: 0 0 100%; display: flex; flex-direction: column; gap: 6px; }
+  #columnasRopa section { display: grid; grid-template-columns: 78px minmax(0, 1fr); gap: 6px; align-items: center; }
+  #columnasRopa h4 { margin: 0; font-size: 11px; font-weight: 600; color: var(--tg-theme-hint-color, #888); }
+  #columnasRopa .fila { display: flex; gap: 6px; overflow-x: auto; scroll-snap-type: x mandatory; min-height: 48px; align-items: center; }
+  #columnasRopa .ic { width: 48px; height: 48px; font-size: 20px; padding-top: 2px; }
+  #columnasRopa .ic small { font-size: 8px; }
+  #columnasRopa .pronto { padding: 0; font-size: 10px; }
   .pronto { margin: 0; padding: 20px 4px; font-size: 13px; color: var(--tg-theme-hint-color, #888); }
   #confirmar { display: flex; gap: 8px; width: 100%; align-items: center; justify-content: center; font-size: 13px; }
   #barra { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; padding: 10px 0 0; }
@@ -70,6 +71,8 @@
   #libre { width: 64px; height: 40px; border: 0; background: none; padding: 0; }
   #filaTexto { display: flex; width: 100%; }
   #textoValor { font: inherit; flex: 1; padding: 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.3); background: transparent; color: inherit; }
+  #ajustes { display: contents; }
+  #ajustes[hidden] { display: none; }
   #barra label { padding: 0; font-size: 13px; width: 100%; justify-content: center; border-top: 0; }
   #tam { flex: 1; max-width: 260px; height: 32px; }
 </style>
@@ -100,8 +103,10 @@
     </div>
     <div id="confirmar" hidden>¿Borrar toda la pintura? <button type="button" class="b on" id="siBorrar">Sí, borrar</button><button type="button" class="b" id="noBorrar">No</button></div>
     <div id="filaTexto" hidden><input id="textoValor" maxlength="40" placeholder="Escribe y toca la figura" aria-label="Texto a poner"></div>
-    <label>Color <input type="color" id="libre" value="#e53935"></label>
-    <label>Pincel <input type="range" id="tam" min="3" max="12" value="3"></label>
+    <div id="ajustes">
+      <label>Color <input type="color" id="libre" value="#e53935"></label>
+      <label>Pincel <input type="range" id="tam" min="3" max="12" value="3"></label>
+    </div>
   </div>
 </div>
 <form id="f"></form>
@@ -222,7 +227,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=8").catch(() => {
+  setTimeout(() => import("./estatua.js?v=9").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }
