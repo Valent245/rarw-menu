@@ -7,6 +7,7 @@
 <!-- Static page: no server, no phone address. The bot passes the menu and the animations in ?d= and gets the answer
      back through Telegram (sendData). Only this Telegram script is loaded. -->
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script type="importmap">{"imports":{"three":"./vendor/three/build/three.module.js","three/addons/":"./vendor/three/examples/jsm/"}}</script>
 <style>
   body { margin: 0; padding: 12px 14px 80px; font: 16px system-ui, sans-serif;
          background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #222); }
@@ -32,23 +33,53 @@
   .tabla td { padding: 8px 6px; border-bottom: 1px solid rgba(128,128,128,.18); vertical-align: top; overflow-wrap: anywhere; }
   .tabla tr:last-child td { border-bottom: 0; }
   #error { display: none; }
-  /* a CSS 3D cube: no libraries. It turns slowly; drag it to spin it */
-  #escena { width: 110px; height: 110px; margin: 34px auto 26px; perspective: 500px; touch-action: none; cursor: grab; }
-  #cubo { position: relative; width: 100%; height: 100%; transform-style: preserve-3d; }
-  #cubo div { position: absolute; inset: 0; display: grid; place-items: center; font: bold 34px system-ui, sans-serif;
-              color: var(--tg-theme-button-text-color, #fff); border: 1px solid var(--tg-theme-button-color, #2481cc);
-              background: color-mix(in srgb, var(--tg-theme-button-color, #2481cc) 55%, transparent); backface-visibility: visible; }
-  #cubo div:nth-child(1) { transform: translateZ(55px); }
-  #cubo div:nth-child(2) { transform: rotateY(180deg) translateZ(55px); }
-  #cubo div:nth-child(3) { transform: rotateY(90deg) translateZ(55px); }
-  #cubo div:nth-child(4) { transform: rotateY(-90deg) translateZ(55px); }
-  #cubo div:nth-child(5) { transform: rotateX(90deg) translateZ(55px); background: color-mix(in srgb, var(--tg-theme-link-color, #2481cc) 40%, transparent); }
-  #cubo div:nth-child(6) { transform: rotateX(-90deg) translateZ(55px); background: color-mix(in srgb, var(--tg-theme-link-color, #2481cc) 40%, transparent); }
+  /* the 3D statue (from the artifact "Pinta la estatua 3D"): PS1 look inside the box, finger-sized controls under it */
+  #estatua { margin: 4px 0 8px; font-family: ui-monospace, "Cascadia Mono", "DejaVu Sans Mono", monospace; }
+  #vista { position: relative; height: 360px; border-radius: 12px; overflow: hidden; touch-action: none; cursor: crosshair;
+           background: radial-gradient(circle at 50% 40%, #4a3d86, #1b163d 70%); color: #f2e8da; }
+  #vista canvas { display: block; image-rendering: pixelated; }
+  #ayuda { position: absolute; top: 10px; left: 8px; right: 52px; font-size: 11px; line-height: 1.5; opacity: .75; pointer-events: none; }
+  #estado { position: absolute; left: 12px; right: 12px; bottom: 12px; text-align: center; font-size: 12px; line-height: 1.5; pointer-events: none; }
+  #estado:empty { display: none; }
+  #zoom { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
+  #zoom button { font: inherit; font-size: 18px; width: 40px; height: 40px; border: 0; border-radius: 8px; background: #f2e8da; color: #151230; }
+  #barra { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; padding: 10px 0 0; }
+  #acciones { display: flex; gap: 8px; width: 100%; justify-content: center; flex-wrap: wrap; }
+  .b { font: inherit; font-size: 13px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px;
+       background: var(--tg-theme-secondary-bg-color, #f2f2f6); color: inherit; }
+  .b.on { background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+  .c { width: 36px; height: 36px; border-radius: 8px; border: 2px solid rgba(128,128,128,.4); padding: 0; }
+  .c.on { outline: 3px solid var(--tg-theme-button-color, #2481cc); outline-offset: 2px; }
+  #libre { width: 44px; height: 38px; border: 0; background: none; padding: 0; }
+  #filaTexto { display: flex; width: 100%; }
+  #textoValor { font: inherit; flex: 1; padding: 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.3); background: transparent; color: inherit; }
+  #barra label { padding: 0; font-size: 13px; width: 100%; justify-content: center; }
+  #tam { flex: 1; max-width: 260px; height: 32px; }
 </style>
 </head>
 <body>
 <p id="error">Abre esta página desde el botón 📋 Menú del bot.</p>
-<div id="escena" aria-hidden="true"><div id="cubo"><div>R</div><div>W</div><div>A</div><div>R</div><div></div><div></div></div></div>
+<div id="estatua" hidden>
+  <div id="vista">
+    <div id="ayuda">Arrastra sobre la figura para pintar · el fondo para girar · dos dedos: zoom</div>
+    <div id="estado">Cargando estatua…</div>
+    <div id="zoom"><button type="button" id="masZoom" aria-label="Acercar">+</button><button type="button" id="menosZoom" aria-label="Alejar">−</button><button type="button" id="sinZoom" aria-label="Ver entero">⟲</button></div>
+  </div>
+  <div id="barra">
+    <div id="acciones">
+      <button type="button" class="b" id="pausa" hidden>Pausa</button>
+      <button type="button" class="b on" id="remera" aria-pressed="true">Remera</button>
+      <button type="button" class="b on" id="short" aria-pressed="true">Short</button>
+      <button type="button" class="b" id="borrador" aria-pressed="false">Borrador</button>
+      <button type="button" class="b" id="texto" aria-pressed="false">Texto</button>
+      <button type="button" class="b" id="borrar">Borrar todo</button>
+    </div>
+    <div id="filaTexto" hidden><input id="textoValor" maxlength="40" placeholder="Escribe y toca la figura" aria-label="Texto a poner"></div>
+    <span id="colores" style="display:contents"></span>
+    <input type="color" id="libre" value="#ff7a00" aria-label="Otro color">
+    <label>Pincel <input type="range" id="tam" min="3" max="60" value="15"></label>
+  </div>
+</div>
 <form id="f"></form>
 <script>
 const tg = window.Telegram && Telegram.WebApp;
@@ -163,30 +194,13 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 }
 </script>
 <script>
-// the cube: slow turn by itself (not with "reduce motion"), drag to spin, keeps going a little after letting go
-(() => {
-  const escena = document.getElementById("escena"), cubo = document.getElementById("cubo");
-  const quieto = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  let rx = -20, ry = 30, vx = 0, vy = quieto ? 0 : 0.25, arrastre = null, antes = performance.now();
-  escena.addEventListener("pointerdown", e => { arrastre = { x: e.clientX, y: e.clientY }; vx = vy = 0; escena.setPointerCapture(e.pointerId); });
-  escena.addEventListener("pointermove", e => {
-    if (!arrastre) return;
-    vy = (e.clientX - arrastre.x) * 0.5; vx = -(e.clientY - arrastre.y) * 0.5;
-    ry += vy; rx += vx; arrastre = { x: e.clientX, y: e.clientY };
-  });
-  const soltar = () => { arrastre = null; };
-  escena.addEventListener("pointerup", soltar); escena.addEventListener("pointercancel", soltar);
-  (function cuadro(t) {
-    const dt = Math.min(t - antes, 50) / 16.7; antes = t;
-    if (!arrastre) {
-      rx += vx * dt; ry += vy * dt;
-      vx *= Math.pow(0.95, dt);
-      vy = quieto ? vy * Math.pow(0.95, dt) : vy + (0.25 - vy) * (1 - Math.pow(0.95, dt));  // eases back to the slow turn
-    }
-    cubo.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`;
-    requestAnimationFrame(cuadro);
-  })(antes);
-})();
+// the statue loads after the menu is drawn, so the menu never waits for the 3D
+if (document.getElementById("error").style.display !== "block") {
+  document.getElementById("estatua").hidden = false;
+  setTimeout(() => import("./estatua.js").catch(() => {
+    document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
+  }), 0);
+}
 </script>
 </body>
 </html>

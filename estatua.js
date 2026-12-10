@@ -1,0 +1,763 @@
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+// Adapted from the artifact "Pinta la estatua 3D". three.js is served from vendor/ (no CDN).
+
+const vista = document.getElementById('vista'), estado = document.getElementById('estado');
+let avisoTimer;
+function aviso(texto = '', fijo = false) {
+  clearTimeout(avisoTimer);
+  estado.textContent = texto;
+  if (texto && !fijo) avisoTimer = setTimeout(() => estado.textContent = '', 5000);
+}
+
+const renderer = new THREE.WebGLRenderer({antialias:false, alpha:true});
+vista.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, 0.1, 100);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x6b5a9a, 2));
+const sol = new THREE.DirectionalLight(0xfff4e0, 1.3);
+sol.position.set(2, 3, 4);
+scene.add(sol);
+
+// Efecto PS1: vértices que "saltan" a una rejilla de píxeles y color de 15 bits con tramado
+const snap = {value: new THREE.Vector2(80, 60)};
+function psx(mat, capa = null) {
+  mat.customProgramCacheKey = () => capa ? 'psx-capa' : 'psx';
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.uSnap = snap;
+    sh.vertexShader = 'uniform vec2 uSnap;\n' + sh.vertexShader.replace('#include <project_vertex>',
+      `#include <project_vertex>
+      gl_Position.xy = floor(gl_Position.xy / gl_Position.w * uSnap + 0.5) / uSnap * gl_Position.w;`);
+    if (capa) {
+      // Capa de pintura: una textura propia que se mezcla encima del color del modelo, con las UV originales
+      sh.uniforms.uPintura = {value: capa.tex};
+      sh.vertexShader = 'attribute vec2 uvPintura;\nvarying vec2 vUvPintura;\n' + sh.vertexShader.replace('#include <uv_vertex>', '#include <uv_vertex>\nvUvPintura = uvPintura;');
+      sh.fragmentShader = 'uniform sampler2D uPintura;\nvarying vec2 vUvPintura;\n' + sh.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\nvec4 pinta = texture2D(uPintura, vUvPintura);\ndiffuseColor.rgb = mix(diffuseColor.rgb, pinta.rgb, pinta.a);');
+    }
+    sh.fragmentShader = sh.fragmentShader.replace('#include <dithering_fragment>',
+      `#include <dithering_fragment>
+      const float B[16] = float[16](0.,8.,2.,10.,12.,4.,14.,6.,3.,11.,1.,9.,15.,7.,13.,5.);
+      ivec2 q = ivec2(mod(gl_FragCoord.xy, 4.0));
+      gl_FragColor.rgb = floor(gl_FragColor.rgb * 31.0 + (B[q.x + q.y * 4] + 0.5) / 16.0) / 31.0;`);
+  };
+  return mat;
+}
+
+const figura = new THREE.Group();
+scene.add(figura);
+const grupo = new THREE.Group();
+figura.add(grupo);
+let piezas = [];
+
+// Pedestal a cuadros (no se pinta)
+const cuadros = document.createElement('canvas');
+cuadros.width = cuadros.height = 8;
+const cc = cuadros.getContext('2d');
+for (let i = 0; i < 64; i++) { cc.fillStyle = (i + (i >> 3)) % 2 ? '#6d6a8a' : '#57547a'; cc.fillRect(i % 8, i >> 3, 1, 1); }
+const texPed = new THREE.CanvasTexture(cuadros);
+texPed.magFilter = texPed.minFilter = THREE.NearestFilter;
+texPed.colorSpace = THREE.SRGBColorSpace;
+const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(.85, .95, .3, 8), psx(new THREE.MeshLambertMaterial({map: texPed})));
+pedestal.position.y = -1.45;
+figura.add(pedestal);
+
+// Una capa de pintura por material original (las mallas que comparten material comparten capa)
+const TAM_CAPA = 1024, ANCHO_CAPA = TAM_CAPA * 2; // mitad izquierda y derecha del modelo
+let capas = new Map();
+function capaDe(m) {
+  if (capas.has(m.uuid)) return capas.get(m.uuid);
+  const cv = document.createElement('canvas');
+  cv.width = ANCHO_CAPA; cv.height = TAM_CAPA;
+  const ctx = cv.getContext('2d');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.flipY = false;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  const capa = {cv, ctx, img: ctx.createImageData(ANCHO_CAPA, TAM_CAPA), tex, sucia: null};
+  capas.set(m.uuid, capa);
+  return capa;
+}
+
+// Materiales PS1 (con la textura original) y colores base por vértice, según el material de cada grupo
+function materialesPintables(o, g) {
+  const g0 = o.geometry, n = g0.attributes.position.count;
+  // Materiales propios (con su textura) y colores base por vértice según el material de cada grupo
+  const mats = [].concat(o.material);
+  const nuevos = mats.map(m => {
+    if (m.map) { m.map.magFilter = THREE.NearestFilter; }
+    const capa = g0.attributes.uv ? capaDe(m) : null;
+    const nm = psx(new THREE.MeshLambertMaterial({vertexColors: true, map: m.map || null, side: m.side ?? THREE.FrontSide,
+      transparent: !!m.transparent, opacity: m.opacity ?? 1, alphaTest: m.alphaTest || 0}), capa);
+    nm.userData.capa = capa;
+    nm.name = m.name;
+    return nm;
+  });
+  const base = new Float32Array(n*3), c = new THREE.Color(), vc = g0.attributes.color;
+  const pintarRango = (desde, cuantos, m) => {
+    const col = m.color || new THREE.Color(1, 1, 1);
+    for (let k = desde; k < desde + cuantos; k++) {
+      const i = g0.index ? g0.index.getX(k) : k;
+      if (i >= n) continue;
+      c.copy(col);
+      if (vc && m.vertexColors) c.multiply(new THREE.Color().fromBufferAttribute(vc, i));
+      c.toArray(base, i*3);
+    }
+  };
+  const total = g0.index ? g0.index.count : n;
+  if (g0.groups.length && Array.isArray(o.material)) for (const gr of g0.groups) pintarRango(gr.start, Math.min(gr.count, total - gr.start), mats[gr.materialIndex] || mats[0]);
+  else pintarRango(0, total, mats[0]);
+  g.setAttribute('color', new THREE.BufferAttribute(base.slice(), 3));
+  // Para pintar en textura: UV propias y el material de cada triángulo
+  if (g0.attributes.uv) {
+    // Muchos modelos tienen UV en espejo (los dos lados usan la misma parte de la textura).
+    // Para que la pintura no salga simétrica, cada lado del modelo pinta en su propia mitad de la capa.
+    const uv = g0.attributes.uv, P0 = g0.attributes.position, up = new Float32Array(uv.count * 2);
+    g0.computeBoundingBox();
+    const medioX = (g0.boundingBox.min.x + g0.boundingBox.max.x) / 2;
+    for (let t = 0; t < uv.count; t += 3) {
+      const lado = (P0.getX(t) + P0.getX(t+1) + P0.getX(t+2)) / 3 < medioX ? 0 : .5;
+      for (let j = t; j < Math.min(t + 3, uv.count); j++) {
+        const u = uv.getX(j), v = uv.getY(j);
+        up[j*2] = (u - Math.floor(u)) * .5 + lado;
+        up[j*2+1] = v - Math.floor(v);
+      }
+    }
+    g.setAttribute('uvPintura', new THREE.BufferAttribute(up, 2));
+    const tris = total / 3, triMat = new Uint8Array(tris);
+    if (g0.groups.length && Array.isArray(o.material)) for (const gr of g0.groups) triMat.fill(gr.materialIndex, gr.start / 3, Math.min(tris, (gr.start + gr.count) / 3));
+    g.userData.triMat = triMat;
+    g.userData.capas = nuevos.map(x => x.userData.capa);
+  }
+  return {nuevos, base};
+}
+
+// ---------- Convertir cualquier escena cargada en piezas pintables ----------
+// Cada malla se "hornea" en su pose actual (también las que tienen esqueleto) y se pinta por vértice.
+function hornear(raiz) {
+  raiz.updateMatrixWorld(true);
+  const salida = [], v = new THREE.Vector3();
+  raiz.traverse(o => {
+    if (!o.isMesh || !o.geometry?.attributes.position) return;
+    const g0 = o.geometry, n = g0.attributes.position.count;
+    const g = new THREE.BufferGeometry();
+    const pos = new Float32Array(n*3);
+    for (let i = 0; i < n; i++) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld).toArray(pos, i*3); }
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    if (g0.index) g.setIndex(g0.index.clone());
+    if (g0.attributes.uv) g.setAttribute('uv', g0.attributes.uv.clone());
+    if (g0.attributes.normal && !o.isSkinnedMesh) {
+      g.setAttribute('normal', g0.attributes.normal.clone());
+      g.attributes.normal.applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(o.matrixWorld));
+    } else g.computeVertexNormals();
+    for (const gr of g0.groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
+
+    const {nuevos, base} = materialesPintables(o, g);
+    const malla = new THREE.Mesh(g, Array.isArray(o.material) ? nuevos : nuevos[0]);
+    malla.userData.base = base;
+    salida.push(malla);
+  });
+  return salida;
+}
+
+function encajarAnimado() {
+  envoltorio.scale.setScalar(1); envoltorio.position.set(0, 0, 0);
+  const rotFig = figura.rotation.clone(); figura.rotation.set(0, 0, 0);
+  figura.updateMatrixWorld(true);
+  const caja = new THREE.Box3().setFromObject(envoltorio, true), t = caja.getSize(new THREE.Vector3());
+  const esc = Math.min(2.75 / (t.y || 1), 2.2 / (t.x || 1), 2.2 / (t.z || 1));
+  envoltorio.scale.setScalar(esc);
+  envoltorio.position.set(-(caja.min.x + caja.max.x)/2 * esc, -1.3 - caja.min.y * esc, -(caja.min.z + caja.max.z)/2 * esc);
+  figura.rotation.copy(rotFig);
+}
+// Escalar y apoyar todo sobre el pedestal
+function encajar() {
+  const caja = new THREE.Box3();
+  for (const p of piezas) { p.geometry.computeBoundingBox(); caja.union(p.geometry.boundingBox); }
+  const t = caja.getSize(new THREE.Vector3());
+  const esc = Math.min(2.75 / (t.y || 1), 2.2 / (t.x || 1), 2.2 / (t.z || 1));
+  const m = new THREE.Matrix4().makeScale(esc, esc, esc).multiply(new THREE.Matrix4().makeTranslation(
+    -(caja.min.x + caja.max.x)/2, -caja.min.y - 1.3/esc, -(caja.min.z + caja.max.z)/2));
+  for (const p of piezas) { p.geometry.applyMatrix4(m); p.geometry.computeBoundingSphere(); }
+}
+
+let mezclador = null, envoltorio = null;
+function limpiar() {
+  for (const p of piezas) { [].concat(p.material).forEach(m => m.dispose()); if (!p.isSkinnedMesh) p.geometry.dispose(); }
+  if (mezclador) mezclador.stopAllAction();
+  mezclador = envoltorio = null;
+  for (const c of capas.values()) c.tex.dispose();
+  capas = new Map();
+  grupo.clear();
+}
+function mostrar(raiz, {girar = 0, clips = []} = {}) {
+  // Geometría sin índices: así cada triángulo puede tener sus propias UV de pintura
+  raiz.traverse(o => { if (o.isMesh && o.geometry?.index && o.geometry.attributes.uv) o.geometry = o.geometry.toNonIndexed(); });
+  proxies = null;
+  let animado = false;
+  raiz.traverse(o => { if (o.isSkinnedMesh) animado = true; });
+  animado = animado && clips.length > 0;
+  if (animado) {
+    // Con esqueleto y animación: se conserva el modelo tal cual y se reproduce su animación
+    const mallas = [];
+    raiz.traverse(o => { if (o.isMesh && o.geometry?.attributes.position) mallas.push(o); });
+    limpiar();
+    for (const o of mallas) {
+      const {nuevos, base} = materialesPintables(o, o.geometry);
+      o.material = Array.isArray(o.material) ? nuevos : nuevos[0];
+      o.userData.base = base;
+      o.frustumCulled = false;
+      if (!o.geometry.attributes.normal) o.geometry.computeVertexNormals();
+      o.geometry.computeBoundingSphere();
+    }
+    piezas = mallas;
+    envoltorio = new THREE.Group();
+    envoltorio.add(raiz);
+    grupo.add(envoltorio);
+    mezclador = new THREE.AnimationMixer(raiz);
+    const clip = clips.find(c => /idle/i.test(c.name)) || clips[0];
+    mezclador.clipAction(clip).play();
+    mezclador.update(0);
+    if (girar) raiz.rotation.x += girar;
+    encajarAnimado();
+  } else {
+    limpiar();
+    const nuevas = hornear(raiz);
+    if (!nuevas.length) throw new Error('el archivo no tiene mallas');
+    piezas = nuevas;
+    if (girar) for (const p of piezas) p.geometry.rotateX(girar);
+    encajar();
+    grupo.add(...piezas);
+  }
+  document.getElementById('pausa').hidden = !mezclador;
+  rellenarBordes();
+  // Ropa: piezas cuyo material es ropa_remera o ropa_short; se ponen y se quitan con sus botones
+  for (const p of piezas) {
+    const n = [].concat(p.material).map(m => m.name).find(x => x.startsWith('ropa_'));
+    p.userData.ropa = n ? n.replace(/^ropa_/, '').replace(/\.\d+$/, '') : null;
+  }
+  for (const id of ['remera', 'short']) {
+    const b = document.getElementById(id), hay = piezas.some(p => p.userData.ropa === id);
+    b.hidden = !hay;
+    for (const p of piezas) if (p.userData.ropa === id) p.visible = b.classList.contains('on');
+  }
+  figura.rotation.set(0, 0, 0);
+  prepararCaras();
+  const verts = piezas.reduce((a, p) => a + p.geometry.attributes.position.count, 0);
+  return verts;
+}
+
+// ---------- Caras del personaje ----------
+// La textura de la cara es un atlas de 8 expresiones (2 columnas x 4 filas): se cambia desplazando la UV,
+// igual que el grupo UV_animation del .blend (modo 0-3 columna izquierda, 4-7 columna derecha).
+const materiales = nombreMat => piezas.flatMap(p => [].concat(p.material)).filter(m => m.name.startsWith(nombreMat));
+// Expresiones automáticas: casi siempre la cara 1, y cada tanto un parpadeo (cara 5) o un guiño (caras 3 y 4)
+let temporizadorCaras = null, carasApi = null;
+// Reacción mientras se pinta: la cara depende de la zona del cuerpo
+function reaccionar(q) {
+  if (!carasApi) return;
+  if (!q.visto) return;
+  const pF = figura.worldToLocal(q.visto.p.clone());
+  const nF = q.visto.n.clone().transformDirection(new THREE.Matrix4().copy(figura.matrixWorld).invert());
+  const x = Math.abs(pF.x), y = pF.y; // la figura mide de -1,3 (pies) a 1,45 (cabeza)
+  let k;
+  if (y > .8) k = nF.z > .3 && y < 1.25 ? 5 : 7;   // cara: enojada · pelo: contenta
+  else if (x > .33 && y > -.35) k = 6;               // brazos y manos: mira
+  else if (y > .3) k = 1;                            // pecho: sorpresa
+  else if (y > -.15) k = 1;                          // cadera: asombro
+  else k = 2;                                        // piernas y pies: guiño
+  carasApi.reaccion(k);
+}
+function soltarReaccion() { if (carasApi) carasApi.soltar(); }
+function prepararCaras() {
+  carasApi = null;
+  clearTimeout(temporizadorCaras);
+  const cara = materiales('girl_face').find(m => m.map);
+  if (!cara) return;
+  const ponerCara = k => cara.map.offset.set((k >= 4 ? 1 : 0) * .5, (k % 4) * .25);
+  const azar = (a, b) => a + Math.random() * (b - a);
+  const siguiente = () => {
+    ponerCara(0);
+    temporizadorCaras = setTimeout(() => {
+      const r = Math.random();
+      if (r < .6) {                       // parpadeo, a veces doble
+        ponerCara(4);
+        const doble = Math.random() < .25;
+        temporizadorCaras = setTimeout(() => {
+          if (!doble) return siguiente();
+          ponerCara(0);
+          temporizadorCaras = setTimeout(() => { ponerCara(4); temporizadorCaras = setTimeout(siguiente, azar(110, 160)); }, azar(120, 200));
+        }, azar(110, 170));
+      } else {                            // caras 3 o 4
+        ponerCara(r < .8 ? 2 : 3);
+        temporizadorCaras = setTimeout(siguiente, azar(450, 900));
+      }
+    }, azar(1800, 4500));
+  };
+  let reaccionando = false;
+  carasApi = {
+    reaccion(k) { clearTimeout(temporizadorCaras); reaccionando = true; ponerCara(k); },
+    soltar() { if (!reaccionando) return; reaccionando = false; clearTimeout(temporizadorCaras); temporizadorCaras = setTimeout(siguiente, 900); }
+  };
+  siguiente();
+}
+
+// Costuras: alrededor de cada pieza de la textura hay fondo, y la tarjeta de video lo mezcla en los bordes.
+// Se marca qué píxeles cubren las UV del modelo y se extiende el color de cada pieza unos píxeles hacia afuera.
+function rellenarBordes() {
+  const porMapa = new Map();
+  for (const p of piezas) {
+    const g = p.geometry, uv = g.attributes.uv;
+    if (!uv) continue;
+    const mats = [].concat(p.material), triMat = g.userData.triMat;
+    for (let t = 0; t < uv.count / 3; t++) {
+      const m = mats[triMat ? triMat[t] : 0] || mats[0];
+      if (!m.map || !m.map.image || m.name.startsWith('girl_face')) continue; // la cara cambia de expresión moviendo la UV
+      if (!porMapa.has(m.map)) porMapa.set(m.map, []);
+      porMapa.get(m.map).push(uv.array, t);
+    }
+  }
+  for (const [mapa, lista] of porMapa) {
+    const img = mapa.image, W = img.width, H = img.height;
+    if (!W || !H || mapa.userData.rellenado) continue;
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+    const ctx = cv.getContext('2d');
+    ctx.drawImage(img, 0, 0);
+    const datos = ctx.getImageData(0, 0, W, H), d = datos.data, cubre = new Uint8Array(W * H);
+    for (let k = 0; k < lista.length; k += 2) {
+      const a = lista[k], t = lista[k+1];
+      const x0 = a[t*6]*W, y0 = a[t*6+1]*H, x1 = a[t*6+2]*W, y1 = a[t*6+3]*H, x2 = a[t*6+4]*W, y2 = a[t*6+5]*H;
+      const den = (y1 - y2)*(x0 - x2) + (x2 - x1)*(y0 - y2);
+      if (Math.abs(den) < 1e-9) continue;
+      const ax = Math.max(0, Math.floor(Math.min(x0, x1, x2))), bx = Math.min(W-1, Math.ceil(Math.max(x0, x1, x2)));
+      const ay = Math.max(0, Math.floor(Math.min(y0, y1, y2))), by = Math.min(H-1, Math.ceil(Math.max(y0, y1, y2)));
+      for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) {
+        const px = x + .5, py = y + .5;
+        const w0 = ((y1 - y2)*(px - x2) + (x2 - x1)*(py - y2)) / den, w1 = ((y2 - y0)*(px - x2) + (x0 - x2)*(py - y2)) / den;
+        if (w0 >= -.02 && w1 >= -.02 && 1 - w0 - w1 >= -.02) cubre[y*W + x] = 1;
+      }
+    }
+    // el borde de cada pieza (2 píxeles) también se repinta: ahí la compresión JPEG deja manchas claras
+    for (let paso = 0; paso < 2; paso++) {
+      const quitar = [];
+      for (let i = 0; i < W*H; i++) if (cubre[i]) {
+        const x = i % W, y = (i / W) | 0;
+        if ((x > 0 && !cubre[i-1]) || (x < W-1 && !cubre[i+1]) || (y > 0 && !cubre[i-W]) || (y < H-1 && !cubre[i+W])) quitar.push(i);
+      }
+      for (const i of quitar) cubre[i] = 0;
+    }
+    // los píxeles de fondo junto a una pieza toman el color de su vecino, 10 pasadas
+    let borde = [];
+    for (let i = 0; i < W*H; i++) if (!cubre[i]) {
+      const x = i % W, y = (i / W) | 0;
+      if ((x > 0 && cubre[i-1]) || (x < W-1 && cubre[i+1]) || (y > 0 && cubre[i-W]) || (y < H-1 && cubre[i+W])) borde.push(i);
+    }
+    for (let paso = 0; paso < 10 && borde.length; paso++) {
+      const nuevos = [];
+      for (const i of borde) {
+        if (cubre[i]) continue;
+        const x = i % W, y = (i / W) | 0, vec = [x > 0 ? i-1 : -1, x < W-1 ? i+1 : -1, y > 0 ? i-W : -1, y < H-1 ? i+W : -1];
+        const j = vec.find(v => v >= 0 && cubre[v] === 1);
+        if (j === undefined) continue;
+        d[i*4] = d[j*4]; d[i*4+1] = d[j*4+1]; d[i*4+2] = d[j*4+2]; d[i*4+3] = d[j*4+3];
+        nuevos.push(i);
+      }
+      for (const i of nuevos) cubre[i] = 1;
+      borde = [];
+      for (const i of nuevos) {
+        const x = i % W, y = (i / W) | 0;
+        for (const v of [x > 0 ? i-1 : -1, x < W-1 ? i+1 : -1, y > 0 ? i-W : -1, y < H-1 ? i+W : -1]) if (v >= 0 && !cubre[v]) borde.push(v);
+      }
+      borde = [...new Set(borde)];
+    }
+    ctx.putImageData(datos, 0, 0);
+    mapa.image = cv;
+    mapa.minFilter = THREE.NearestFilter; // sin versiones reducidas que mezclen el fondo (y más fiel a la PS1)
+    mapa.generateMipmaps = false;
+    mapa.userData.rellenado = true;
+    mapa.needsUpdate = true;
+  }
+}
+
+function borrar() {
+  for (const c of capas.values()) { c.img.data.fill(0); c.ctx.clearRect(0, 0, ANCHO_CAPA, TAM_CAPA); c.tex.needsUpdate = true; }
+  for (const p of piezas) { p.geometry.attributes.color.array.set(p.userData.base); p.geometry.attributes.color.needsUpdate = true; }
+}
+
+// ---------- Leer archivos ----------
+function leerGLB(buf) {
+  return new Promise((ok, mal) => {
+    // Las texturas se cargan como <img>, no con fetch, para que funcionen dentro de la página
+    const cib = window.createImageBitmap;
+    try {
+      window.createImageBitmap = undefined;
+      const l = new GLTFLoader();
+      l.parse(buf, '', g => { g.scene.animations = g.animations; ok(g.scene); }, mal);
+    } catch (e) { mal(e); } finally { window.createImageBitmap = cib; }
+  });
+}
+document.getElementById('borrar').onclick = borrar;
+for (const id of ['remera', 'short']) document.getElementById(id).onclick = e => {
+  const on = !e.currentTarget.classList.contains('on');
+  e.currentTarget.classList.toggle('on', on);
+  e.currentTarget.setAttribute('aria-pressed', on);
+  for (const p of piezas) if (p.userData.ropa === id) p.visible = on;
+  proxies = null;
+  // Reacción al vestirla o desvestirla
+  const cara = {remera: on ? 7 : 5, short: on ? 2 : 1}[id]; // poner remera: contenta · quitar: enojada · poner short: guiño · quitar: asombro
+  if (carasApi) { carasApi.reaccion(cara); clearTimeout(reaccionRopa); reaccionRopa = setTimeout(soltarReaccion, 1500); }
+};
+let reaccionRopa = null;
+let pausado = false;
+document.getElementById('pausa').onclick = e => { pausado = !pausado; e.target.textContent = pausado ? 'Animar' : 'Pausa'; };
+
+// Personaje por defecto (exportado del .blend sin el contorno)
+fetch('estatua.glb').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
+  const raiz = await leerGLB(buf);
+  if (!piezas.length) mostrar(raiz, {clips: raiz.animations});
+  if (estado.textContent === 'Cargando estatua…') aviso();
+}).catch(() => aviso('No se pudo cargar el personaje.'));
+
+// ---------- Colores ----------
+const color = new THREE.Color('#e53935');
+let colorBytes = [0xe5, 0x39, 0x35];
+const colores = ['#e53935','#fdd835','#43a047','#1e88e5','#8e24aa','#2a2140','#ffffff','#f4a6b0'];
+function elegir(hex, boton) {
+  color.set(hex);
+  if (borrando) ponerBorrador(false); // elegir un color vuelve al pincel
+  colorBytes = [parseInt(hex.slice(1,3),16), parseInt(hex.slice(3,5),16), parseInt(hex.slice(5,7),16)];
+  document.querySelectorAll('.c').forEach(b => b.classList.toggle('on', b === boton));
+}
+colores.forEach((hex, i) => {
+  const b = document.createElement('button');
+  b.className = 'c' + (i ? '' : ' on');
+  b.style.background = hex;
+  b.setAttribute('aria-label', 'Color ' + hex);
+  b.onclick = () => elegir(hex, b);
+  document.getElementById('colores').appendChild(b);
+});
+document.getElementById('libre').oninput = e => elegir(e.target.value);
+
+// ---------- Pintar y girar ----------
+const rayo = new THREE.Raycaster();
+// Para tocar el modelo animado se usa una copia fija de su forma, calculada una vez al empezar cada trazo
+// (deformar todo el esqueleto en cada paso del pincel era lo que trababa la pintura)
+let proxies = null;
+const matProxy = new THREE.MeshBasicMaterial({side: THREE.DoubleSide});
+function prepararProxies() {
+  const v = new THREE.Vector3();
+  proxies = piezas.filter(o => o.visible).map(o => {
+    if (!o.isSkinnedMesh) return o;
+    const P = o.geometry.attributes.position, arr = new Float32Array(P.count * 3);
+    for (let i = 0; i < P.count; i++) o.getVertexPosition(i, v).applyMatrix4(o.matrixWorld).toArray(arr, i*3);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    g.computeBoundingSphere();
+    const m = new THREE.Mesh(g, matProxy);
+    m.userData.original = o;
+    m.updateMatrixWorld();
+    return m;
+  });
+}
+function tocar(x, y) {
+  if (!piezas.length) return null;
+  if (!proxies) prepararProxies();
+  const r = renderer.domElement.getBoundingClientRect();
+  rayo.setFromCamera(new THREE.Vector2((x-r.left)/r.width*2-1, -(y-r.top)/r.height*2+1), camera);
+  return rayo.intersectObjects(proxies, false)[0];
+}
+// Pinta en la capa de textura todos los píxeles cuyo punto 3D (en la pose de reposo) cae dentro del pincel.
+// Se recorre solo los triángulos cercanos y se rasterizan en el espacio UV.
+function pintarTextura(g, p, r, nh, prueba = null) {
+  const pos = g.attributes.position.array, uv = g.attributes.uvPintura.array, idx = g.index ? g.index.array : null;
+  const tris = idx ? idx.length / 3 : pos.length / 9, r2 = r*r, SW = ANCHO_CAPA, SH = TAM_CAPA;
+  const [cr, cg, cb] = colorBytes;
+  for (let t = 0; t < tris; t++) {
+    const a = idx ? idx[t*3] : t*3, b = idx ? idx[t*3+1] : t*3+1, c = idx ? idx[t*3+2] : t*3+2;
+    const ax = pos[a*3], ay = pos[a*3+1], az = pos[a*3+2], bx = pos[b*3], by = pos[b*3+1], bz = pos[b*3+2], cx = pos[c*3], cy = pos[c*3+1], cz = pos[c*3+2];
+    if (Math.min(ax, bx, cx) > p.x + r || Math.max(ax, bx, cx) < p.x - r || Math.min(ay, by, cy) > p.y + r || Math.max(ay, by, cy) < p.y - r ||
+        Math.min(az, bz, cz) > p.z + r || Math.max(az, bz, cz) < p.z - r) continue;
+    // cara de espaldas al pincel: no se pinta (evita atravesar al otro lado)
+    const e1x = bx-ax, e1y = by-ay, e1z = bz-az, e2x = cx-ax, e2y = cy-ay, e2z = cz-az;
+    if ((e1y*e2z - e1z*e2y)*nh.x + (e1z*e2x - e1x*e2z)*nh.y + (e1x*e2y - e1y*e2x)*nh.z < 0) continue;
+    const capa = g.userData.capas[g.userData.triMat[t]] || g.userData.capas[0];
+    if (!capa) continue;
+    const u0 = uv[a*2]*SW, v0 = uv[a*2+1]*SH, u1 = uv[b*2]*SW, v1 = uv[b*2+1]*SH, u2 = uv[c*2]*SW, v2 = uv[c*2+1]*SH;
+    const den = (v1 - v2)*(u0 - u2) + (u2 - u1)*(v0 - v2);
+    if (Math.abs(den) < 1e-9) continue;
+    const x0 = Math.max(0, Math.floor(Math.min(u0, u1, u2)) - 1), x1 = Math.min(SW-1, Math.ceil(Math.max(u0, u1, u2)) + 1);
+    const y0 = Math.max(0, Math.floor(Math.min(v0, v1, v2)) - 1), y1 = Math.min(SH-1, Math.ceil(Math.max(v0, v1, v2)) + 1);
+    const lado = Math.min(Math.hypot(u1-u0, v1-v0), Math.hypot(u2-u1, v2-v1), Math.hypot(u0-u2, v0-v2));
+    const marg = -Math.min(.5, 1.5 / Math.max(lado, 1e-3)); // se pasa un poco del borde para no dejar costuras
+    const d = capa.img.data;
+    let pintado = false;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const px = x + .5, py = y + .5;
+      const w0 = ((v1 - v2)*(px - u2) + (u2 - u1)*(py - v2)) / den, w1 = ((v2 - v0)*(px - u2) + (u0 - u2)*(py - v2)) / den, w2 = 1 - w0 - w1;
+      if (w0 < marg || w1 < marg || w2 < marg) continue;
+      const qx = ax*w0 + bx*w1 + cx*w2 - p.x, qy = ay*w0 + by*w1 + cy*w2 - p.y, qz = az*w0 + bz*w1 + cz*w2 - p.z;
+      if (prueba ? !prueba(qx, qy, qz) : qx*qx + qy*qy + qz*qz > r2) continue;
+      const k = (y*SW + x)*4;
+      if (borrando && !prueba) d[k+3] = 0; // borrador: deja ver otra vez el modelo
+      else { d[k] = cr; d[k+1] = cg; d[k+2] = cb; d[k+3] = 255; }
+      pintado = true;
+    }
+    if (pintado) {
+      const z = capa.sucia || (capa.sucia = {x0: SW, y0: SH, x1: 0, y1: 0});
+      z.x0 = Math.min(z.x0, x0); z.y0 = Math.min(z.y0, y0); z.x1 = Math.max(z.x1, x1); z.y1 = Math.max(z.y1, y1);
+    }
+  }
+}
+// Sube a la GPU solo lo pintado, una vez por movimiento
+function volcarCapas() {
+  for (const c of capas.values()) if (c.sucia) {
+    const z = c.sucia;
+    c.ctx.putImageData(c.img, 0, 0, z.x0, z.y0, z.x1 - z.x0 + 1, z.y1 - z.y0 + 1);
+    c.tex.needsUpdate = true;
+    c.sucia = null;
+  }
+}
+
+const inv = new THREE.Matrix4(), va = new THREE.Vector3(), vb = new THREE.Vector3(), vc = new THREE.Vector3();
+// Punto tocado en la pose de reposo de la pieza (donde vive la pintura)
+function puntoEn(x, y) {
+  const hit = tocar(x, y);
+  if (!hit) return null;
+  const o = hit.object.userData.original || hit.object;
+  const visto = {p: hit.point.clone(), n: hit.face.normal.clone().transformDirection(hit.object.matrixWorld)}; // donde se ve, en la pose actual
+  if (o === hit.object) return {o, pL: o.worldToLocal(hit.point.clone()), nL: hit.face.normal.clone(), visto};
+  const P = o.geometry.attributes.position;
+  va.fromBufferAttribute(P, hit.face.a); vb.fromBufferAttribute(P, hit.face.b); vc.fromBufferAttribute(P, hit.face.c);
+  const pL = new THREE.Vector3().addScaledVector(va, hit.barycoord.x).addScaledVector(vb, hit.barycoord.y).addScaledVector(vc, hit.barycoord.z);
+  const nL = new THREE.Vector3().subVectors(vb, va).cross(new THREE.Vector3().subVectors(vc, va)).normalize();
+  return {o, pL, nL, visto};
+}
+function estampar({o, pL, nL}) {
+  const pW = pL.clone().applyMatrix4(o.matrixWorld), nW = nL.clone().transformDirection(o.matrixWorld);
+  const radio = document.getElementById('tam').value / 1000; // 0,003 a 0,06 (la figura mide 2,75)
+  for (const m of piezas) {
+    if (!m.visible || !!m.userData.ropa !== !!o.userData.ropa) continue; // la piel y la ropa se pintan por separado
+    inv.copy(m.matrixWorld).invert();
+    const p = pW.clone().applyMatrix4(inv), nh = nW.clone().transformDirection(inv);
+    const r = radio / m.matrixWorld.getMaxScaleOnAxis(), r2 = r*r;
+    const bs = m.geometry.boundingSphere;
+    if (bs.center.distanceTo(p) > bs.radius + r) continue;
+    if (m.geometry.attributes.uvPintura) { pintarTextura(m.geometry, p, r, nh); continue; }
+    const pos = m.geometry.attributes.position.array, nor = m.geometry.attributes.normal.array, c = m.geometry.attributes.color;
+    let cambio = false;
+    for (let i = 0; i < c.count; i++) {
+      const dx = pos[i*3] - p.x, dy = pos[i*3+1] - p.y, dz = pos[i*3+2] - p.z;
+      if (dx*dx + dy*dy + dz*dz > r2) continue;
+      if (nor[i*3]*nh.x + nor[i*3+1]*nh.y + nor[i*3+2]*nh.z < 0) continue; // no atravesar al otro lado
+      if (borrando) c.setXYZ(i, m.userData.base[i*3], m.userData.base[i*3+1], m.userData.base[i*3+2]);
+      else c.setXYZ(i, color.r, color.g, color.b);
+      cambio = true;
+    }
+    if (cambio) c.needsUpdate = true;
+  }
+}
+// ---------- Texto ----------
+// El texto se dibuja en un lienzo y se proyecta sobre la superficie como una calcomanía, mirando a la cámara.
+function mascaraTexto(txt) {
+  const cv = document.createElement('canvas'), ctx = cv.getContext('2d'), alto = 48;
+  ctx.font = 'bold ' + alto + 'px monospace';
+  cv.width = Math.max(8, Math.ceil(ctx.measureText(txt).width) + 8); cv.height = alto + 16;
+  ctx.font = 'bold ' + alto + 'px monospace';
+  ctx.textBaseline = 'middle'; ctx.fillStyle = '#000';
+  ctx.fillText(txt, 4, cv.height / 2);
+  return {a: ctx.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height};
+}
+function estamparTexto({o, pL, nL}, txt) {
+  const mk = mascaraTexto(txt);
+  const pW = pL.clone().applyMatrix4(o.matrixWorld), nW = nL.clone().transformDirection(o.matrixWorld);
+  const derW = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+  const altoW = document.getElementById("tam").value / 1000 * 10 / Math.sqrt(zoom) /* más chico cuanto más cerca */, anchoW = altoW * mk.w / mk.h;
+  let alguno = false;
+  for (const m of piezas) {
+    if (!m.geometry.attributes.uvPintura || !m.visible || !!m.userData.ropa !== !!o.userData.ropa) continue;
+    inv.copy(m.matrixWorld).invert();
+    const esc = m.matrixWorld.getMaxScaleOnAxis();
+    const p = pW.clone().applyMatrix4(inv), n = nW.clone().transformDirection(inv);
+    const der = derW.clone().transformDirection(inv);
+    der.addScaledVector(n, -der.dot(n)).normalize();
+    const arr = new THREE.Vector3().crossVectors(n, der);
+    const hw = anchoW / 2 / esc, hh = altoW / 2 / esc, R = Math.hypot(hw, hh);
+    const bs = m.geometry.boundingSphere;
+    if (bs.center.distanceTo(p) > bs.radius + R) continue;
+    pintarTextura(m.geometry, p, R, n, (qx, qy, qz) => {
+      const prof = qx*n.x + qy*n.y + qz*n.z;
+      if (Math.abs(prof) > hh) return false;
+      const sx = (qx*der.x + qy*der.y + qz*der.z) / (2*hw) + .5, sy = .5 - (qx*arr.x + qy*arr.y + qz*arr.z) / (2*hh);
+      if (sx < 0 || sx >= 1 || sy < 0 || sy >= 1) return false;
+      return mk.a[((sy * mk.h | 0) * mk.w + (sx * mk.w | 0)) * 4 + 3] > 110;
+    });
+    alguno = true;
+  }
+  if (!alguno) aviso('Este modelo no tiene UV: el texto no se puede poner');
+}
+let modoTexto = false;
+const botonTexto = document.getElementById('texto'), filaTexto = document.getElementById('filaTexto'), campoTexto = document.getElementById('textoValor');
+let borrando = false;
+const botonBorrador = document.getElementById('borrador');
+function ponerBorrador(on) {
+  borrando = on;
+  botonBorrador.classList.toggle('on', on);
+  botonBorrador.setAttribute('aria-pressed', on);
+}
+botonBorrador.onclick = () => {
+  ponerBorrador(!borrando);
+  if (borrando && modoTexto) botonTexto.click();
+  if (borrando) aviso('Borrador: pasa sobre la pintura o el texto para quitarlos. El tamaño sale del pincel.');
+};
+botonTexto.onclick = () => {
+  modoTexto = !modoTexto;
+  if (modoTexto) ponerBorrador(false);
+  botonTexto.classList.toggle('on', modoTexto);
+  botonTexto.setAttribute('aria-pressed', modoTexto);
+  filaTexto.hidden = !modoTexto;
+  if (modoTexto) { campoTexto.focus(); aviso('Escribe el texto y toca la figura; arrastra para ubicarlo y suelta para dejarlo. El tamaño sale del pincel y se achica al acercarte.'); }
+};
+
+// Vista previa del texto: se vuelve a la capa como estaba al tocar y se estampa en el punto nuevo
+function moverTexto(x, y) {
+  for (const [c, datos] of activo.copia) { c.img.data.set(datos); c.sucia = {x0: 0, y0: 0, x1: ANCHO_CAPA - 1, y1: TAM_CAPA - 1}; }
+  const q = puntoEn(x, y);
+  if (!q) return; // fuera de la figura: no queda texto si se suelta ahí
+  estamparTexto(q, activo.texto);
+  reaccionar(q);
+}
+
+// Un trazo: un solo rayo por movimiento y estampas intermedias en 3D entre el punto anterior y el nuevo
+let ultimo = null;
+function pintarHasta(x, y) {
+  const q = puntoEn(x, y);
+  if (!q) { ultimo = null; return; }
+  if (ultimo && ultimo.o === q.o) {
+    const escala = q.o.matrixWorld.getMaxScaleOnAxis(), dist = ultimo.pL.distanceTo(q.pL) * escala;
+    const paso = Math.max(.001, document.getElementById('tam').value / 1000 * .35);
+    if (dist < .4) {
+      const n = Math.min(60, Math.ceil(dist / paso));
+      for (let i = 1; i < n; i++) estampar({o: q.o, pL: ultimo.pL.clone().lerp(q.pL, i / n), nL: ultimo.nL.clone().lerp(q.nL, i / n).normalize()});
+    }
+  }
+  estampar(q);
+  reaccionar(q);
+  ultimo = q;
+}
+
+// Cámara con zoom y desplazamiento
+let zoom = 1;
+const foco = new THREE.Vector2(0, 0);
+function colocarCamara() {
+  const base = Math.max(6, 3.5 / camera.aspect);
+  camera.position.set(foco.x, foco.y + .35 / zoom, base / zoom);
+  camera.lookAt(foco.x, foco.y, 0);
+  camera.updateProjectionMatrix();
+}
+function puntoPlano(x, y) {
+  const r = renderer.domElement.getBoundingClientRect();
+  rayo.setFromCamera(new THREE.Vector2((x-r.left)/r.width*2-1, -(y-r.top)/r.height*2+1), camera);
+  const o = rayo.ray.origin, d = rayo.ray.direction, t = -o.z / d.z;
+  return new THREE.Vector2(o.x + d.x*t, o.y + d.y*t);
+}
+function zoomEn(f, x, y) {
+  const antes = puntoPlano(x, y);
+  zoom = THREE.MathUtils.clamp(zoom * f, 1, 10);
+  if (zoom === 1) foco.set(0, 0);
+  colocarCamara();
+  if (zoom > 1) { const despues = puntoPlano(x, y); foco.add(antes.sub(despues)); colocarCamara(); }
+}
+function desplazar(dx, dy) {
+  if (zoom === 1) return;
+  const alto = 2 * camera.position.z * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  const k = alto / vista.clientHeight;
+  foco.x -= dx * k; foco.y += dy * k;
+  colocarCamara();
+}
+vista.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); zoomEn(Math.exp(-e.deltaY * .0015), e.clientX, e.clientY); }, {passive: false});
+vista.addEventListener('contextmenu', e => e.preventDefault());
+const centroVista = () => { const r = vista.getBoundingClientRect(); return [r.left + r.width/2, r.top + r.height/2]; };
+document.getElementById('masZoom').onclick = () => zoomEn(1.5, ...centroVista());
+document.getElementById('menosZoom').onclick = () => zoomEn(1/1.5, ...centroVista());
+document.getElementById('sinZoom').onclick = () => { zoom = 1; foco.set(0, 0); colocarCamara(); };
+
+// Un dedo / clic: pintar sobre la figura o girar desde el fondo. Clic derecho: desplazar. Dos dedos: zoom y desplazar.
+const punteros = new Map();
+let activo = null, pellizco = null;
+const medio = () => { const [a, b] = [...punteros.values()]; return {x: (a.x + b.x)/2, y: (a.y + b.y)/2, d: Math.hypot(a.x - b.x, a.y - b.y)}; };
+vista.addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  vista.setPointerCapture(e.pointerId);
+  punteros.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (punteros.size === 2) { activo = null; pellizco = medio(); return; }
+  if (punteros.size > 2) return;
+  proxies = null; // la figura pudo moverse o girar desde el último trazo
+  const modo = e.button === 1 || e.button === 2 ? 'mover' : tocar(e.clientX, e.clientY) ? 'pintar' : 'girar';
+  activo = {id: e.pointerId, x: e.clientX, y: e.clientY, modo};
+  ultimo = null;
+  if (modo === 'pintar' && modoTexto) {
+    const txt = campoTexto.value.trim();
+    if (!txt) aviso('Primero escribe el texto');
+    else {
+      // El texto sigue al dedo mientras se arrastra y queda donde se suelta
+      activo.texto = txt;
+      activo.copia = new Map([...capas.values()].map(c => [c, c.img.data.slice()]));
+      moverTexto(e.clientX, e.clientY);
+    }
+    activo.modo = 'texto';
+  } else if (modo === 'pintar') pintarHasta(e.clientX, e.clientY);
+});
+vista.addEventListener('pointermove', e => {
+  if (!punteros.has(e.pointerId)) return;
+  punteros.set(e.pointerId, {x: e.clientX, y: e.clientY});
+  if (pellizco && punteros.size >= 2) {
+    const m = medio();
+    if (pellizco.d > 0) zoomEn(m.d / pellizco.d, m.x, m.y);
+    desplazar(m.x - pellizco.x, m.y - pellizco.y);
+    pellizco = m;
+    return;
+  }
+  if (!activo || e.pointerId !== activo.id) return;
+  if (activo.modo === 'texto') { if (activo.copia) moverTexto(e.clientX, e.clientY); return; }
+  const dx = e.clientX - activo.x, dy = e.clientY - activo.y;
+  if (activo.modo === 'pintar') {
+    pintarHasta(e.clientX, e.clientY);
+  } else if (activo.modo === 'mover') desplazar(dx, dy);
+  else {
+    figura.rotation.y += dx * .01;
+    figura.rotation.x = THREE.MathUtils.clamp(figura.rotation.x + dy*.005, -.5, .5);
+  }
+  activo.x = e.clientX; activo.y = e.clientY;
+});
+for (const ev of ['pointerup','pointercancel']) vista.addEventListener(ev, e => {
+  punteros.delete(e.pointerId);
+  if (punteros.size < 2) pellizco = null;
+  if (activo && e.pointerId === activo.id) { if (activo.modo === 'pintar' || activo.modo === 'texto') soltarReaccion(); activo = null; }
+});
+
+// Resolución baja (~330 líneas, como la PS1) escalada con píxeles nítidos
+new ResizeObserver(() => {
+  const w = vista.clientWidth, h = vista.clientHeight;
+  const pr = Math.min(devicePixelRatio, 330 / h);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(w, h);
+  snap.value.set(w*pr/4, h*pr/4);
+  camera.aspect = w / h;
+  colocarCamara();
+}).observe(vista);
+// Only draws while the box is on screen and the page is visible
+let antes = performance.now(), enVista = true;
+function cuadro() {
+  const ahora = performance.now(), dt = Math.min((ahora - antes) / 1000, .1);
+  antes = ahora;
+  if (mezclador && !pausado && !(activo && (activo.modo === 'pintar' || activo.modo === 'texto'))) mezclador.update(dt); // se queda quieta mientras pintas
+  volcarCapas();
+  renderer.render(scene, camera);
+}
+function bucle() { antes = performance.now(); renderer.setAnimationLoop(enVista && !document.hidden ? cuadro : null); }
+new IntersectionObserver(([e]) => { enVista = e.isIntersecting; bucle(); }).observe(vista);
+document.addEventListener('visibilitychange', bucle);
+bucle();
+// in Telegram, a vertical drag on the figure must not close the page
+const tg = window.Telegram?.WebApp;
+if (tg?.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes();
