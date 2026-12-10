@@ -74,7 +74,7 @@
     </div>
     <div id="filaTexto" hidden><input id="textoValor" maxlength="40" placeholder="Escribe y toca la figura" aria-label="Texto a poner"></div>
     <label>Color <input type="color" id="libre" value="#e53935"></label>
-    <label>Pincel <input type="range" id="tam" min="3" max="60" value="15"></label>
+    <label>Pincel <input type="range" id="tam" min="3" max="12" value="3"></label>
   </div>
 </div>
 <form id="f"></form>
@@ -195,7 +195,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=2").catch(() => {
+  setTimeout(() => import("./estatua.js?v=3").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }

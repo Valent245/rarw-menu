@@ -509,7 +509,7 @@ function puntoEn(x, y) {
 }
 function estampar({o, pL, nL}) {
   const pW = pL.clone().applyMatrix4(o.matrixWorld), nW = nL.clone().transformDirection(o.matrixWorld);
-  const radio = document.getElementById('tam').value / 1000; // 0,003 a 0,06 (la figura mide 2,75)
+  const radio = document.getElementById('tam').value / 1000; // 0,003 a 0,012 (la figura mide 2,75)
   for (const m of piezas) {
     if (!m.visible || !!m.userData.ropa !== !!o.userData.ropa) continue; // la piel y la ropa se pintan por separado
     inv.copy(m.matrixWorld).invert();
