@@ -691,10 +691,10 @@ function mascaraTexto(txt) {
   ctx.fillText(txt, 4, cv.height / 2);
   return {a: ctx.getImageData(0, 0, cv.width, cv.height).data, w: cv.width, h: cv.height};
 }
-// t: {txt, col, hex, altoW, derW, q} — se guarda para poder rehacer los textos al borrar uno
+// t: {txt, col, hex, tam, k, derW, q} — se guarda para poder rehacer los textos (al borrar uno o cambiarle el tamaño)
 function estamparTexto(t) {
   const mk = t.mk || (t.mk = mascaraTexto(t.txt));
-  const {o, pL, nL} = t.q, derW = t.derW, altoW = t.altoW, anchoW = altoW * mk.w / mk.h;
+  const {o, pL, nL} = t.q, derW = t.derW, altoW = t.tam * t.k, anchoW = altoW * mk.w / mk.h;
   const pW = pL.clone().applyMatrix4(o.matrixWorld), nW = nL.clone().transformDirection(o.matrixWorld);
   let alguno = false;
   for (const m of piezas) {
@@ -747,17 +747,27 @@ function rehacerTextos() { // la pintura sigue intacta debajo; se vuelven a esta
   for (const c of capas.values()) if (c.txt) { c.txt.fill(0); c.img.data.set(c.pint); c.sucia = {...TODA}; }
   for (const t of textos) estamparTexto(t);
 }
+let rehacerPendiente = 0;
+function programarRehacer() { // cambios en vivo desde la lista: a lo sumo un redibujo por cuadro
+  if (!rehacerPendiente) rehacerPendiente = requestAnimationFrame(() => { rehacerPendiente = 0; rehacerTextos(); });
+}
 function listarTextos() {
   const ul = document.getElementById('listaTextos');
   ul.replaceChildren();
   if (!textos.length) ul.append(Object.assign(document.createElement('li'), {className: 'vacio', textContent: 'Los textos que pongas van a aparecer acá.'}));
   for (const t of textos) {
     const li = document.createElement('li'), b = document.createElement('button');
-    const muestra = Object.assign(document.createElement('span'), {className: 'muestra'});
-    muestra.style.background = t.hex;
+    // color propio de este texto
+    const muestra = Object.assign(document.createElement('input'), {type: 'color', className: 'muestra', value: t.hex});
+    muestra.setAttribute('aria-label', 'Color del texto ' + t.txt);
+    muestra.oninput = () => { t.hex = muestra.value; t.col = [1, 3, 5].map(i => parseInt(t.hex.slice(i, i + 2), 16)); programarRehacer(); };
     b.type = 'button'; b.textContent = '🗑'; b.setAttribute('aria-label', 'Borrar el texto ' + t.txt);
     b.onclick = () => { textos.splice(textos.indexOf(t), 1); rehacerTextos(); listarTextos(); };
-    li.append(muestra, Object.assign(document.createElement('span'), {className: 't', textContent: t.txt}), b);
+    // tamaño de este texto: se redibuja en vivo, a lo sumo una vez por cuadro
+    const tam = Object.assign(document.createElement('input'), {type: 'range', min: 3, max: 12, value: t.tam});
+    tam.setAttribute('aria-label', 'Tamaño del texto ' + t.txt);
+    tam.oninput = () => { t.tam = +tam.value; programarRehacer(); };
+    li.append(muestra, Object.assign(document.createElement('span'), {className: 't', textContent: t.txt}), tam, b);
     ul.append(li);
   }
 }
@@ -851,7 +861,7 @@ vista.addEventListener('pointerdown', e => {
     else {
       // El texto sigue al dedo mientras se arrastra y queda donde se suelta
       activo.texto = {txt, col: [...colorBytes], hex: '#' + color.getHexString(), q: null,
-        altoW: tamanos.texto / 1000 * 10 / Math.sqrt(zoom) /* más chico cuanto más cerca */,
+        tam: tamanos.texto, k: 10 / 1000 / Math.sqrt(zoom) /* más chico cuanto más cerca */,
         derW: new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0)};
       activo.copia = new Map([...capas.values()].map(c => [c, {img: c.img.data.slice(), txt: c.txt && c.txt.slice()}]));
       moverTexto(e.clientX, e.clientY);

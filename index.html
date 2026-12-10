@@ -75,8 +75,9 @@
   #listaTextos { list-style: none; margin: 0; padding: 0; width: 100%; font-size: 13px; }
   #listaTextos li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
   #listaTextos .vacio { color: var(--tg-theme-hint-color, #888); justify-content: center; padding: 6px 0; }
-  #listaTextos .muestra { flex: 0 0 auto; width: 14px; height: 14px; border-radius: 3px; }
+  #listaTextos .muestra { flex: 0 0 auto; width: 40px; height: 40px; padding: 2px; border: 0; border-radius: 8px; background: rgba(128,128,128,.15); }
   #listaTextos .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #listaTextos input[type=range] { flex: 0 0 120px; width: 120px; height: 40px; margin: 0; }
   #listaTextos button { flex: 0 0 auto; width: 40px; height: 40px; border: 0; border-radius: 8px; font-size: 16px; background: rgba(128,128,128,.15); }
   #ajustes[hidden] { display: none; }
   #barra label { padding: 0; font-size: 13px; width: 100%; justify-content: center; border-top: 0; }
@@ -235,7 +236,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=12").catch(() => {
+  setTimeout(() => import("./estatua.js?v=13").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }
