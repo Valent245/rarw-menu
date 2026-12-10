@@ -663,6 +663,7 @@ function puntoEn(x, y) {
   return {o, pL, nL, visto};
 }
 function estampar({o, pL, nL}) {
+  if (o.userData.ropa && !borrando) return; // el pincel solo pinta el cuerpo; el borrador sí limpia la ropa
   const pW = pL.clone().applyMatrix4(o.matrixWorld), nW = nL.clone().transformDirection(o.matrixWorld);
   const radio = document.getElementById('tam').value / 1000; // 0,003 a 0,012 (la figura mide 2,75)
   for (const m of piezas) {
@@ -787,9 +788,10 @@ function moverTexto(x, y) {
     if (s.txt) c.txt.set(s.txt); else c.pint = c.txt = null;
     c.sucia = {...TODA};
   }
-  const q = puntoEn(x, y);
+  let q = puntoEn(x, y);
+  if (q && q.o.userData.ropa) { q = null; aviso('El texto solo se puede poner sobre el cuerpo'); } // no sobre ropa ni accesorios
   activo.texto.q = q;
-  if (!q) return; // fuera de la figura: no queda texto si se suelta ahí
+  if (!q) return; // fuera de la figura (o sobre la ropa): no queda texto si se suelta ahí
   estamparTexto(activo.texto);
   reaccionar(q);
 }
