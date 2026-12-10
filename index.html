@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RARW</title>
+<!-- Static page: no server, no phone address. The bot passes the options in ?d= and gets the answer
+     back through Telegram (sendData). Only this Telegram script is loaded. -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { margin: 0; padding: 12px 14px 80px; font: 16px system-ui, sans-serif;
+         background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #222); }
+  h2 { font-size: 15px; text-transform: uppercase; letter-spacing: .04em; margin: 22px 0 6px;
+       color: var(--tg-theme-section-header-text-color, var(--tg-theme-hint-color, #888)); }
+  h3 { font-size: 14px; font-weight: 600; margin: 12px 0 4px; color: var(--tg-theme-hint-color, #888); }
+  .caja { background: var(--tg-theme-secondary-bg-color, #f2f2f6); border-radius: 12px; padding: 4px 12px; }
+  label { display: flex; align-items: center; gap: 10px; padding: 10px 0; }
+  label + label { border-top: 1px solid rgba(128,128,128,.18); }
+  input[type=radio], input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--tg-theme-button-color, #2481cc); }
+  textarea { width: 100%; box-sizing: border-box; min-height: 64px; margin: 8px 0; padding: 8px; border-radius: 8px;
+             border: 1px solid rgba(128,128,128,.3); background: transparent; color: inherit; font: inherit; }
+  .nota { color: var(--tg-theme-hint-color, #888); font-size: 13px; }
+  #error { display: none; }
+</style>
+</head>
+<body>
+<p id="error">Abre esta página desde el botón 📋 Menú del bot.</p>
+<form id="f"></form>
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+let d = null;
+try { const b = new URLSearchParams(location.search).get("d").replace(/-/g, "+").replace(/_/g, "/");
+      d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b + "===".slice((b.length + 3) % 4)), c => c.charCodeAt(0))));
+} catch (e) {}
+
+const f = document.getElementById("f");
+function el(tag, props, ...hijos) { const e = Object.assign(document.createElement(tag), props); e.append(...hijos); return e; }
+function opcion(tipo, name, value, texto, marcado) {   // textContent only: names never become HTML
+  return el("label", {}, el("input", { type: tipo, name, value, checked: !!marcado }), el("span", { textContent: texto }));
+}
+function seccion(titulo, ...cosas) { f.append(el("h2", { textContent: titulo }), el("div", { className: "caja" }, ...cosas)); }
+
+if (!d || !Array.isArray(d.a)) {
+  document.getElementById("error").style.display = "block";
+} else {
+  const fabrica = new Set(d.f || []);
+  // Animaciones
+  const anim = [el("h3", { textContent: "Poner en el recuadro" })];
+  for (const [id, nombre] of d.a) anim.push(opcion("radio", "animacion", id, nombre, id === d.act));
+  if (d.d) {
+    const agregadas = d.a.filter(([id]) => !fabrica.has(id));
+    if (agregadas.length) {
+      anim.push(el("h3", { textContent: "Borrar" }));
+      for (const [id, nombre] of agregadas) anim.push(opcion("checkbox", "borrar", id, "🗑 " + nombre));
+    }
+    anim.push(el("h3", { textContent: "Más" }),
+              opcion("checkbox", "accion", "nueva", "➕ Agregar una nueva"),
+              opcion("checkbox", "accion", "guia", "📘 Guía para hacerlas con una IA"));
+  }
+  seccion("🎞 Animaciones", ...anim);
+  // Mensaje
+  seccion("✉ Mensaje a la pantalla", el("textarea", { name: "mensaje", maxLength: 500, placeholder: "Escribe algo (opcional)" }));
+  // Cámara
+  if (d.d) seccion("📷 Cámara y pantalla",
+                   opcion("checkbox", "accion", "foto", "📷 Sacar una foto"),
+                   opcion("checkbox", "accion", "captura", "🖥 Ver lo que muestra la pantalla"));
+  f.append(el("p", { className: "nota", textContent: "Marca lo que quieras y toca Enviar." }));
+
+  const enviar = () => {
+    const fd = new FormData(f);
+    const r = { animacion: fd.get("animacion") !== d.act ? fd.get("animacion") : null,
+                borrar: fd.getAll("borrar"), acciones: fd.getAll("accion"), mensaje: (fd.get("mensaje") || "").trim() };
+    tg.sendData(JSON.stringify(r));   // closes the page; the bot answers in the chat
+  };
+  if (tg) {
+    tg.ready(); tg.expand();
+    tg.MainButton.setText("Enviar").show().onClick(enviar);
+  }
+}
+</script>
+</body>
+</html>
