@@ -319,10 +319,13 @@ function prepararCaras() {
 let cabeza = null, cabezaLista = false, mirarSola = null, proximaMirada = 0;
 const cabezaBase = new THREE.Quaternion(), giroCabeza = new THREE.Quaternion(), giroMeta = new THREE.Quaternion(), qInv = new THREE.Quaternion();
 const vCabeza = new THREE.Vector3(), vFrente = new THREE.Vector3(), vMeta = new THREE.Vector3(), SIN_GIRO = new THREE.Quaternion();
-function moverCabeza(dt, animo) {
+// Antes de animar se saca el giro del cuadro anterior: el mezclador de three.js solo reescribe el hueso cuando
+// su valor cambia, y la animación Idle queda quieta un instante al empezar cada vuelta. Sin esto el giro se
+// sumaba dos veces y la cabeza saltaba 30-60° cada 2 segundos.
+function quitarGiroCabeza() { if (cabeza && cabezaLista) cabeza.quaternion.copy(cabezaBase); }
+function moverCabeza(dt) {
   if (!cabeza) return;
-  if (animo || !cabezaLista) { cabezaBase.copy(cabeza.quaternion); cabezaLista = true; } // la animación ya la puso en su pose
-  else cabeza.quaternion.copy(cabezaBase);
+  cabezaBase.copy(cabeza.quaternion); cabezaLista = true; // pose de la animación, sin nuestro giro
   if (!mirarA && performance.now() > proximaMirada) {
     proximaMirada = performance.now() + 2000 + Math.random() * 3500;
     mirarSola = Math.random() < .4 ? null : new THREE.Vector3((Math.random() - .5) * 3, .9 + (Math.random() - .3) * .8, 2.5);
@@ -872,8 +875,9 @@ function cuadro() {
   const ahora = performance.now(), dt = Math.min((ahora - antes) / 1000, .1);
   antes = ahora;
   const animo = !!mezclador && !pausado && !(activo && (activo.modo === 'pintar' || activo.modo === 'texto')); // se queda quieta mientras pintas
+  quitarGiroCabeza();
   if (animo) mezclador.update(dt);
-  moverCabeza(dt, animo);
+  moverCabeza(dt);
   volcarCapas();
   renderer.render(scene, camera);
 }
