@@ -54,6 +54,13 @@
         background: var(--tg-theme-secondary-bg-color, #f2f2f6); color: inherit; }
   .ic small { font-size: 10px; }
   .ic.on { background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+  /* clothes: 4 columns side by side (jackets, tops, shorts/trousers, underwear and socks), garments stacked in each */
+  #columnasRopa { flex: 0 0 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  #columnasRopa section { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+  #columnasRopa h4 { margin: 0; font-size: 10px; overflow-wrap: anywhere; font-weight: 600; text-align: center; min-height: 28px; color: var(--tg-theme-hint-color, #888); }
+  #columnasRopa .ic { width: auto; height: 58px; }
+  #columnasRopa .pronto { padding: 8px 0; font-size: 9px; text-align: center; overflow-wrap: anywhere; }
+  #columnasRopa .ic small { font-size: 9px; }
   .pronto { margin: 0; padding: 20px 4px; font-size: 13px; color: var(--tg-theme-hint-color, #888); }
   #confirmar { display: flex; gap: 8px; width: 100%; align-items: center; justify-content: center; font-size: 13px; }
   #barra { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; padding: 10px 0 0; }
@@ -88,10 +95,7 @@
         <button type="button" class="ic" id="texto" aria-pressed="false">🔤<small>Texto</small></button>
         <button type="button" class="ic" id="borrar">🗑<small>Borrar todo</small></button>
       </div>
-      <div data-grupo="ropa" hidden>
-        <button type="button" class="ic on" id="remera" aria-pressed="true">👕<small>Remera</small></button>
-        <button type="button" class="ic on" id="short" aria-pressed="true">🩳<small>Short</small></button>
-      </div>
+      <div data-grupo="ropa" hidden><div id="columnasRopa"></div></div>
       <div data-grupo="accesorio" hidden><p class="pronto">Próximamente: todavía no hay accesorios.</p></div>
     </div>
     <div id="confirmar" hidden>¿Borrar toda la pintura? <button type="button" class="b on" id="siBorrar">Sí, borrar</button><button type="button" class="b" id="noBorrar">No</button></div>
@@ -218,7 +222,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=6").catch(() => {
+  setTimeout(() => import("./estatua.js?v=7").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }

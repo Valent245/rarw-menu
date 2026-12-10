@@ -238,11 +238,7 @@ function mostrar(raiz, {girar = 0, clips = []} = {}) {
     p.userData.ropa = n ? n.replace(/^ropa_/, '').replace(/\.\d+$/, '') : null;
   }
   ponerAccesorios([...new Set(piezas.map(p => p.userData.ropa).filter(n => n && n.startsWith('acc_')))]);
-  for (const id of ['remera', 'short']) {
-    const b = document.getElementById(id), hay = piezas.some(p => p.userData.ropa === id);
-    b.hidden = !hay;
-    for (const p of piezas) if (p.userData.ropa === id) p.visible = b.classList.contains('on');
-  }
+  ponerRopa([...new Set(piezas.map(p => p.userData.ropa).filter(n => n && !n.startsWith('acc_')))]);
   figura.rotation.set(0, 0, 0);
   prepararCaras();
   const verts = piezas.reduce((a, p) => a + p.geometry.attributes.position.count, 0);
@@ -460,10 +456,37 @@ function cambiarPrenda(id, e) {
   for (const p of piezas) if (p.userData.ropa === id) p.visible = on;
   proxies = null;
   // Reacción al vestirla o desvestirla
-  const cara = {remera: on ? 7 : 5, short: on ? 2 : 1}[id]; // poner remera: contenta · quitar: enojada · poner short: guiño · quitar: asombro
+  // poner remera: contenta · quitar: enojada · poner short: guiño · quitar: asombro · otras prendas: contenta / asombro
+  const cara = id.startsWith('acc_') ? undefined : ({remera: on ? 7 : 5, short: on ? 2 : 1}[id] ?? (on ? 7 : 1));
   if (carasApi && cara !== undefined) { carasApi.reaccion(cara); clearTimeout(reaccionRopa); reaccionRopa = setTimeout(() => soltarReaccion(false), 1500); }
 }
-for (const id of ['remera', 'short']) document.getElementById(id).onclick = e => cambiarPrenda(id, e);
+// Columnas de ropa: cada prenda (material ropa_<nombre>) va a la columna cuyo prefijo coincide con su nombre.
+// Para sumar una prenda nueva alcanza con exportar el modelo con material ropa_campera, ropa_medias, etc.
+const COLUMNAS_ROPA = [
+  {titulo: 'Camperas', icono: '🧥', prefijos: ['campera', 'buzo', 'saco', 'chaqueta']},
+  {titulo: 'Remeras', icono: '👕', prefijos: ['remera', 'camisa', 'top', 'musculosa']},
+  {titulo: 'Shorts / Pantalones', icono: '🩳', prefijos: ['short', 'pantalon', 'jean', 'pollera', 'falda']},
+  {titulo: 'Ropa interior y medias', icono: '🧦', prefijos: ['interior', 'medias', 'media', 'corpino', 'bombacha', 'calzon']},
+];
+function ponerRopa(nombres) {
+  const caja = document.getElementById('columnasRopa');
+  caja.replaceChildren();
+  for (const col of COLUMNAS_ROPA) {
+    const sec = document.createElement('section');
+    sec.append(Object.assign(document.createElement('h4'), {textContent: col.titulo}));
+    // shortcut: una prenda que no coincide con ningún prefijo va a Remeras; sumar su prefijo arriba si pasa
+    const mias = nombres.filter(n => (COLUMNAS_ROPA.find(c => c.prefijos.some(p => n.startsWith(p))) || COLUMNAS_ROPA[1]) === col);
+    for (const id of mias) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'ic on'; b.setAttribute('aria-pressed', 'true');
+      b.append(col.icono, Object.assign(document.createElement('small'), {textContent: id[0].toUpperCase() + id.slice(1).replace(/_/g, ' ')}));
+      b.onclick = e => cambiarPrenda(id, e);
+      sec.append(b);
+    }
+    if (!mias.length) sec.append(Object.assign(document.createElement('p'), {className: 'pronto', textContent: 'Próximamente'}));
+    caja.append(sec);
+  }
+}
 const grupoAcc = document.querySelector('[data-grupo="accesorio"]');
 function ponerAccesorios(nombres) {
   grupoAcc.querySelectorAll('.ic').forEach(b => b.remove());
