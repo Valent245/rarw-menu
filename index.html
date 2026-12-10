@@ -38,13 +38,25 @@
   #vista { position: relative; height: 360px; border-radius: 12px; overflow: hidden; touch-action: none; cursor: crosshair;
            background: radial-gradient(circle at 50% 40%, #4a3d86, #1b163d 70%); color: #f2e8da; }
   #vista canvas { display: block; image-rendering: pixelated; }
-  #ayuda { position: absolute; top: 10px; left: 8px; right: 52px; font-size: 11px; line-height: 1.5; opacity: .75; pointer-events: none; }
+  #ayuda { position: absolute; top: 10px; left: 8px; right: 8px; font-size: 11px; line-height: 1.5; opacity: .75; pointer-events: none; }
   #estado { position: absolute; left: 12px; right: 12px; bottom: 12px; text-align: center; font-size: 12px; line-height: 1.5; pointer-events: none; }
   #estado:empty { display: none; }
-  #zoom { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
-  #zoom button { font: inherit; font-size: 18px; width: 40px; height: 40px; border: 0; border-radius: 8px; background: #f2e8da; color: #151230; }
+  #zoom { right: 8px; }
+  #zoom, #categorias { position: absolute; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 8px; }
+  #categorias { left: 8px; right: auto; }
+  #zoom button, #categorias button { font: inherit; font-size: 18px; width: 44px; height: 44px; border: 0; border-radius: 10px; background: #f2e8da; color: #151230; padding: 0; }
+  #categorias button.on { background: var(--tg-theme-button-color, #2481cc); box-shadow: 0 0 0 3px #f2e8da; }
+  /* the options of the chosen category: big square icons in a row that slides with the finger */
+  #iconos { display: flex; gap: 8px; width: 100%; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px 2px 6px; box-sizing: border-box; }
+  #iconos > div { display: contents; }
+  .ic { flex: 0 0 auto; scroll-snap-align: start; width: 64px; height: 64px; border: 0; border-radius: 12px; padding: 4px 0 0;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font: inherit; font-size: 26px;
+        background: var(--tg-theme-secondary-bg-color, #f2f2f6); color: inherit; }
+  .ic small { font-size: 10px; }
+  .ic.on { background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+  .pronto { margin: 0; padding: 20px 4px; font-size: 13px; color: var(--tg-theme-hint-color, #888); }
+  #confirmar { display: flex; gap: 8px; width: 100%; align-items: center; justify-content: center; font-size: 13px; }
   #barra { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center; padding: 10px 0 0; }
-  #acciones { display: flex; gap: 8px; width: 100%; justify-content: center; flex-wrap: wrap; }
   .b { font: inherit; font-size: 13px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px;
        background: var(--tg-theme-secondary-bg-color, #f2f2f6); color: inherit; }
   .b.on { background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
@@ -61,17 +73,28 @@
   <div id="vista">
     <div id="ayuda">Arrastra sobre la figura para pintar · el fondo para girar · dos dedos: zoom</div>
     <div id="estado">Cargando estatua…</div>
-    <div id="zoom"><button type="button" id="masZoom" aria-label="Acercar">+</button><button type="button" id="menosZoom" aria-label="Alejar">−</button><button type="button" id="sinZoom" aria-label="Ver entero">⟲</button></div>
+    <div id="zoom"><button type="button" id="masZoom" aria-label="Acercar">+</button><button type="button" id="menosZoom" aria-label="Alejar">−</button><button type="button" id="sinZoom" aria-label="Ver entero">⟲</button><button type="button" id="pausa" aria-label="Pausar la animación" hidden>⏸</button></div>
+    <div id="categorias">
+      <button type="button" class="on" data-cat="pincel" aria-label="Pincel y texto" title="Pincel y texto">🖌</button>
+      <button type="button" data-cat="ropa" aria-label="Ropa" title="Ropa">👕</button>
+      <button type="button" data-cat="accesorio" aria-label="Accesorios" title="Accesorios">💍</button>
+    </div>
   </div>
   <div id="barra">
-    <div id="acciones">
-      <button type="button" class="b" id="pausa" hidden>Pausa</button>
-      <button type="button" class="b on" id="remera" aria-pressed="true">Remera</button>
-      <button type="button" class="b on" id="short" aria-pressed="true">Short</button>
-      <button type="button" class="b" id="borrador" aria-pressed="false">Borrador</button>
-      <button type="button" class="b" id="texto" aria-pressed="false">Texto</button>
-      <button type="button" class="b" id="borrar">Borrar todo</button>
+    <div id="iconos">
+      <div data-grupo="pincel">
+        <button type="button" class="ic on" id="modoPincel" aria-pressed="true">🖌<small>Pincel</small></button>
+        <button type="button" class="ic" id="borrador" aria-pressed="false">🧽<small>Borrador</small></button>
+        <button type="button" class="ic" id="texto" aria-pressed="false">🔤<small>Texto</small></button>
+        <button type="button" class="ic" id="borrar">🗑<small>Borrar todo</small></button>
+      </div>
+      <div data-grupo="ropa" hidden>
+        <button type="button" class="ic on" id="remera" aria-pressed="true">👕<small>Remera</small></button>
+        <button type="button" class="ic on" id="short" aria-pressed="true">🩳<small>Short</small></button>
+      </div>
+      <div data-grupo="accesorio" hidden><p class="pronto">Próximamente: todavía no hay accesorios.</p></div>
     </div>
+    <div id="confirmar" hidden>¿Borrar toda la pintura? <button type="button" class="b on" id="siBorrar">Sí, borrar</button><button type="button" class="b" id="noBorrar">No</button></div>
     <div id="filaTexto" hidden><input id="textoValor" maxlength="40" placeholder="Escribe y toca la figura" aria-label="Texto a poner"></div>
     <label>Color <input type="color" id="libre" value="#e53935"></label>
     <label>Pincel <input type="range" id="tam" min="3" max="12" value="3"></label>
@@ -195,7 +218,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=5").catch(() => {
+  setTimeout(() => import("./estatua.js?v=6").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }

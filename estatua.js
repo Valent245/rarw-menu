@@ -231,11 +231,13 @@ function mostrar(raiz, {girar = 0, clips = []} = {}) {
   }
   document.getElementById('pausa').hidden = !mezclador;
   rellenarBordes();
-  // Ropa: piezas cuyo material es ropa_remera o ropa_short; se ponen y se quitan con sus botones
+  // Ropa: piezas cuyo material es ropa_remera o ropa_short; se ponen y se quitan con sus botones.
+  // Accesorios: piezas con material acc_<nombre> (este modelo todavía no tiene); cada uno recibe su botón solo.
   for (const p of piezas) {
-    const n = [].concat(p.material).map(m => m.name).find(x => x.startsWith('ropa_'));
+    const n = [].concat(p.material).map(m => m.name).find(x => x.startsWith('ropa_') || x.startsWith('acc_'));
     p.userData.ropa = n ? n.replace(/^ropa_/, '').replace(/\.\d+$/, '') : null;
   }
+  ponerAccesorios([...new Set(piezas.map(p => p.userData.ropa).filter(n => n && n.startsWith('acc_')))]);
   for (const id of ['remera', 'short']) {
     const b = document.getElementById(id), hay = piezas.some(p => p.userData.ropa === id);
     b.hidden = !hay;
@@ -439,14 +441,19 @@ function leerGLB(buf) {
     } catch (e) { mal(e); } finally { window.createImageBitmap = cib; }
   });
 }
-document.getElementById('borrar').onclick = () => {
+// "Borrar todo" pregunta antes, dentro de la página
+const confirmar = document.getElementById('confirmar');
+document.getElementById('borrar').onclick = () => { confirmar.hidden = !confirmar.hidden; };
+document.getElementById('noBorrar').onclick = () => { confirmar.hidden = true; };
+document.getElementById('siBorrar').onclick = () => {
+  confirmar.hidden = true;
   borrar();
   if (!carasApi) return; // sorpresa y después contenta, como recién bañada
   carasApi.reaccion(1);
   clearTimeout(reaccionRopa);
   reaccionRopa = setTimeout(() => { carasApi.reaccion(7); reaccionRopa = setTimeout(() => soltarReaccion(false), 900); }, 500);
 };
-for (const id of ['remera', 'short']) document.getElementById(id).onclick = e => {
+function cambiarPrenda(id, e) {
   const on = !e.currentTarget.classList.contains('on');
   e.currentTarget.classList.toggle('on', on);
   e.currentTarget.setAttribute('aria-pressed', on);
@@ -454,11 +461,36 @@ for (const id of ['remera', 'short']) document.getElementById(id).onclick = e =>
   proxies = null;
   // Reacción al vestirla o desvestirla
   const cara = {remera: on ? 7 : 5, short: on ? 2 : 1}[id]; // poner remera: contenta · quitar: enojada · poner short: guiño · quitar: asombro
-  if (carasApi) { carasApi.reaccion(cara); clearTimeout(reaccionRopa); reaccionRopa = setTimeout(() => soltarReaccion(false), 1500); }
+  if (carasApi && cara !== undefined) { carasApi.reaccion(cara); clearTimeout(reaccionRopa); reaccionRopa = setTimeout(() => soltarReaccion(false), 1500); }
+}
+for (const id of ['remera', 'short']) document.getElementById(id).onclick = e => cambiarPrenda(id, e);
+const grupoAcc = document.querySelector('[data-grupo="accesorio"]');
+function ponerAccesorios(nombres) {
+  grupoAcc.querySelectorAll('.ic').forEach(b => b.remove());
+  grupoAcc.querySelector('.pronto').hidden = nombres.length > 0;
+  for (const id of nombres) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'ic on'; b.setAttribute('aria-pressed', 'true');
+    b.append('💍', Object.assign(document.createElement('small'), {textContent: id.slice(4).replace(/_/g, ' ')}));
+    b.onclick = e => cambiarPrenda(id, e);
+    grupoAcc.append(b);
+  }
+}
+// Categorías a la izquierda de la figura: cada una muestra su fila de íconos abajo
+const botonesCat = document.querySelectorAll('#categorias button');
+for (const b of botonesCat) b.onclick = () => {
+  for (const o of botonesCat) o.classList.toggle('on', o === b);
+  for (const g of document.querySelectorAll('[data-grupo]')) g.hidden = g.dataset.grupo !== b.dataset.cat;
+  confirmar.hidden = true;
+  document.getElementById('iconos').scrollLeft = 0;
 };
 let reaccionRopa = null;
 let pausado = false;
-document.getElementById('pausa').onclick = e => { pausado = !pausado; e.target.textContent = pausado ? 'Animar' : 'Pausa'; };
+document.getElementById('pausa').onclick = e => {
+  pausado = !pausado;
+  e.currentTarget.textContent = pausado ? '▶' : '⏸';
+  e.currentTarget.setAttribute('aria-label', pausado ? 'Seguir la animación' : 'Pausar la animación');
+};
 
 // Personaje por defecto (exportado del .blend sin el contorno)
 fetch('estatua.glb').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
@@ -638,11 +670,19 @@ let modoTexto = false;
 const botonTexto = document.getElementById('texto'), filaTexto = document.getElementById('filaTexto'), campoTexto = document.getElementById('textoValor');
 let borrando = false;
 const botonBorrador = document.getElementById('borrador');
+const botonPincel = document.getElementById('modoPincel');
+function marcarPincel() { // el pincel queda marcado cuando no hay borrador ni texto
+  const on = !borrando && !modoTexto;
+  botonPincel.classList.toggle('on', on);
+  botonPincel.setAttribute('aria-pressed', on);
+}
 function ponerBorrador(on) {
   borrando = on;
   botonBorrador.classList.toggle('on', on);
   botonBorrador.setAttribute('aria-pressed', on);
+  marcarPincel();
 }
+botonPincel.onclick = () => { if (modoTexto) botonTexto.click(); ponerBorrador(false); };
 botonBorrador.onclick = () => {
   ponerBorrador(!borrando);
   if (borrando && modoTexto) botonTexto.click();
@@ -654,6 +694,7 @@ botonTexto.onclick = () => {
   botonTexto.classList.toggle('on', modoTexto);
   botonTexto.setAttribute('aria-pressed', modoTexto);
   filaTexto.hidden = !modoTexto;
+  marcarPincel();
   if (modoTexto) { campoTexto.focus(); aviso('Escribe el texto y toca la figura; arrastra para ubicarlo y suelta para dejarlo. El tamaño sale del pincel y se achica al acercarte.'); }
 };
 
