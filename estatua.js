@@ -197,7 +197,7 @@ function prepararClips(clips) {
   acciones = {};
   for (const c of clips) acciones[c.name] = mezclador.clipAction(c);
   acciones.Idle = acciones.Idle || mezclador.clipAction(clips.find(c => /idle/i.test(c.name)) || clips[0]);
-  if (acciones.Feliz) { acciones.Feliz.setLoop(THREE.LoopOnce, 1); acciones.Feliz.clampWhenFinished = true; }
+  for (const a of [acciones.Feliz, acciones.Girar]) if (a) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
   mezclador.addEventListener('finished', e => { if (e.action === acciones.Feliz && clipActual === 'Feliz') ponerClip('Idle'); });
   acciones.Idle.play(); clipActual = 'Idle';
   proximoFeliz = performance.now() + azarEntre(20000, 40000);
@@ -206,7 +206,8 @@ function ponerClip(nombre, fundido = .4) {
   const a = acciones[nombre];
   if (!a || nombre === clipActual) return;
   a.reset().play();
-  acciones[clipActual]?.crossFadeTo(a, fundido, false);
+  if (fundido) acciones[clipActual]?.crossFadeTo(a, fundido, false);
+  else acciones[clipActual]?.stop(); // cambio en seco (al terminar Girar, cuando la figura ya se dio vuelta)
   clipActual = nombre;
   if (nombre === 'Feliz') proximoFeliz = performance.now() + azarEntre(20000, 40000);
 }
@@ -580,7 +581,7 @@ document.getElementById('pausa').onclick = e => {
 
 // Personaje por defecto (exportado del .blend sin el contorno; esqueleto y clips de Mixamo).
 // Subir ?v= al cambiar el modelo: Telegram puede guardar el viejo en caché.
-fetch('estatua.glb?v=16').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
+fetch('estatua.glb?v=17').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
   const raiz = await leerGLB(buf);
   if (!piezas.length) mostrar(raiz, {clips: raiz.animations});
   if (nube) await cargarNube();
@@ -974,8 +975,9 @@ function cuadro() {
 function bucle() { antes = performance.now(); renderer.setAnimationLoop(enVista && !document.hidden && !recuadro ? cuadro : null); }
 // En el recuadro casi siempre está quieta en el centro; cada tanto gira un poco y vuelve, o camina hacia un costado
 // mirando hacia donde va, se queda un rato y regresa. Al caminar usa el clip Caminar, un poco más lento que el
-// original (RITMO) y avanzando a la misma velocidad que sus pies; sin ese clip, un rebote con balanceo.
-const paseo = {modo: 'quieta', hasta: 0, x: 0, meta: 0, giro: 0, giroMeta: 0};
+// original (RITMO) y avanzando a la misma velocidad que sus pies; sin ese clip, un rebote con balanceo. Si el
+// modelo trae Girar, a veces llega al costado, da media vuelta con ese clip y vuelve sin pararse.
+const paseo = {modo: 'quieta', hasta: 0, x: 0, z: 0, meta: 0, giro: 0, giroMeta: 0};
 const RITMO = .7;
 function pasear(dt, ahora) {
   const p = paseo;
@@ -985,18 +987,38 @@ function pasear(dt, ahora) {
     else { p.modo = 'caminar'; p.meta = p.x !== 0 ? 0 : (Math.random() < .5 ? -1 : 1) * azarEntre(1.4, 2.2); }
   }
   if (p.modo === 'girar' && ahora > p.hasta) { p.modo = 'quieta'; p.giroMeta = 0; p.hasta = ahora + azarEntre(15000, 35000); }
+  // Girar termina con la cadera dada vuelta 180°: en ese mismo cuadro se gira la figura 180° y se cambia a Caminar
+  // en seco (con fundido, la cadera pasaría por 90° y se vería un giro de más)
+  if (p.modo === 'mediaVuelta' && !acciones.Girar.isRunning()) {
+    const cadera = figura.getObjectByName('mixamorigHips'), antes = cadera?.getWorldPosition(new THREE.Vector3());
+    p.giro = p.giroMeta = Math.sign(p.meta - p.x) * Math.PI / 2;
+    p.modo = 'caminar'; ponerClip('Caminar', 0);
+    if (cadera) { // la figura gira sobre su centro, no sobre la cadera: se corre para que la cadera quede donde estaba
+      figura.rotation.set(0, p.giro, 0); mezclador.update(0); figura.updateMatrixWorld(true);
+      const d = antes.sub(cadera.getWorldPosition(new THREE.Vector3()));
+      p.x += d.x; p.z += d.z;
+    }
+  }
   let camina = false;
   if (p.modo === 'caminar') {
     const d = p.meta - p.x, v = (pasoNatural ? pasoNatural * RITMO : .7) * dt;
     p.giroMeta = Math.sign(d) * Math.PI / 2;
-    if (Math.abs(d) <= v) { p.x = p.meta; p.modo = 'quieta'; p.giroMeta = 0; p.hasta = ahora + (p.x ? azarEntre(5000, 10000) : azarEntre(15000, 35000)); }
-    else if (Math.abs(p.giro - p.giroMeta) < .3) { p.x += Math.sign(d) * v; camina = true; } // primero se da vuelta, después camina
+    if (Math.abs(d) <= v) {
+      p.x = p.meta;
+      // en un costado, a veces da media vuelta con el clip Girar y vuelve caminando sin pararse
+      if (p.x && acciones.Girar && Math.random() < .5) { p.modo = 'mediaVuelta'; p.meta = 0; ponerClip('Girar', .2); }
+      else { p.modo = 'quieta'; p.giroMeta = 0; p.hasta = ahora + (p.x ? azarEntre(5000, 10000) : azarEntre(15000, 35000)); }
+    }
+    else if (Math.abs(p.giro - p.giroMeta) < .3) { // primero se da vuelta, después camina
+      p.x += Math.sign(d) * v; camina = true;
+      p.z -= Math.sign(p.z) * Math.min(Math.abs(p.z), v * .3); // lo que corrió la media vuelta se recupera caminando
+    }
   }
   p.giro += (p.giroMeta - p.giro) * Math.min(1, dt * 4);
   if (acciones.Caminar) {
     acciones.Caminar.timeScale = RITMO;
     if (camina !== (clipActual === 'Caminar')) ponerClip(camina ? 'Caminar' : 'Idle', .25);
-    figura.position.set(p.x, 0, 0);
+    figura.position.set(p.x, 0, p.z);
     figura.rotation.set(0, p.giro, 0);
     return;
   }
