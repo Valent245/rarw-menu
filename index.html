@@ -25,6 +25,12 @@
   .otro { width: 100%; box-sizing: border-box; margin: 0 0 8px; padding: 8px; border-radius: 8px; font: inherit; color: inherit;
           border: 1px solid rgba(128,128,128,.3); background: transparent; }
   [hidden] { display: none !important; }
+  .tabla { overflow-x: auto; margin: 6px 0 10px; }
+  .tabla table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  .tabla th { text-align: left; font-weight: 600; padding: 8px 6px; color: var(--tg-theme-section-header-text-color, var(--tg-theme-hint-color, #888));
+              border-bottom: 2px solid var(--tg-theme-button-color, #2481cc); }
+  .tabla td { padding: 8px 6px; border-bottom: 1px solid rgba(128,128,128,.18); vertical-align: top; overflow-wrap: anywhere; }
+  .tabla tr:last-child td { border-bottom: 0; }
   #error { display: none; }
   /* a CSS 3D cube: no libraries. It turns slowly; drag it to spin it */
   #escena { width: 110px; height: 110px; margin: 34px auto 26px; perspective: 500px; touch-action: none; cursor: grab; }
@@ -120,6 +126,10 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
         cosas.push(el("textarea", { name: "mensaje", maxLength: 500, placeholder: "Escribe algo (opcional)" }));
       } else if (o.k === "op") {
         cosas.push(opcion("checkbox", "o", o.i, o.t));
+      } else if (o.k === "tabla") {   // only shown: nothing in it is sent
+        cosas.push(el("div", { className: "tabla" }, el("table", {},
+          el("thead", {}, el("tr", {}, ...o.c.map(c => el("th", { textContent: c })))),
+          el("tbody", {}, ...o.f.map(fila => el("tr", {}, ...fila.map(v => el("td", { textContent: v }))))))));
       } else if (o.k === "q") {
         cosas.push(pregunta(o.q, sec.i));
         (formularios[sec.i] = formularios[sec.i] || []).push(o.q);
