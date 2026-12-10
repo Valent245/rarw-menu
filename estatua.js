@@ -253,9 +253,34 @@ function mostrar(raiz, {girar = 0, clips = []} = {}) {
 const materiales = nombreMat => piezas.flatMap(p => [].concat(p.material)).filter(m => m.name.startsWith(nombreMat));
 // Expresiones automáticas: casi siempre la cara 1, y cada tanto un parpadeo (cara 5) o un guiño (caras 3 y 4)
 let temporizadorCaras = null, carasApi = null;
-function soltarReaccion() { if (carasApi) carasApi.soltar(); }
+// Reacción mientras se pinta: la cara depende de la zona del cuerpo, de la velocidad y de cuánto tiempo sigues en la misma zona
+let zona = null, zonaDesde = 0, ultimoToque = null, mirarA = null;
+function reaccionar(q) {
+  if (!carasApi || !q.visto) return;
+  const pF = figura.worldToLocal(q.visto.p.clone());
+  const nF = q.visto.n.clone().transformDirection(new THREE.Matrix4().copy(figura.matrixWorld).invert());
+  const x = Math.abs(pF.x), y = pF.y, ahora = performance.now(); // la figura mide de -1,3 (pies) a 1,45 (cabeza)
+  mirarA = pF; // la cabeza sigue al pincel
+  let k, z;
+  if (y > .8) { z = nF.z > .3 && y < 1.25 ? 'cara' : 'pelo'; k = z === 'cara' ? 5 : 7; } // cara: enojada · pelo: contenta
+  else if (x > .33 && y > -.35) { z = 'brazos'; k = 6; }                              // brazos y manos: mira
+  else if (y > .3) { z = 'pecho'; k = 1; }                                             // pecho: sorpresa
+  else if (y > -.15) { z = 'cadera'; k = 1; }                                          // cadera: asombro
+  else { z = y < -1 ? 'pies' : 'piernas'; k = 2; }                                     // piernas y pies: guiño
+  const vel = ultimoToque && ahora > ultimoToque.t ? ultimoToque.p.distanceTo(pF) / ((ahora - ultimoToque.t) / 1000) : 0;
+  ultimoToque = {p: pF, t: ahora};
+  if (z !== zona) { zona = z; zonaDesde = ahora; }
+  // cosquillas: pintar rápido en los pies o en los costados la hace reír (contenta y guiño, alternando)
+  if (vel > 1.2 && (z === 'pies' || (z === 'pecho' && x > .2))) k = Math.floor(ahora / 140) % 2 ? 7 : 2;
+  else if (ahora - zonaDesde > 4000) k = z === 'cara' ? 4 : 5; // mucho rato en la misma zona: se enoja (en la cara cierra los ojos)
+  carasApi.reaccion(k);
+}
+// Al soltar el pincel sonríe un momento y vuelve a su cara de siempre
+function soltarReaccion(sonrisa = true) { zona = ultimoToque = mirarA = null; if (carasApi) carasApi.soltar(sonrisa); }
 function prepararCaras() {
   carasApi = null;
+  cabeza = figura.getObjectByName('headx') || figura.getObjectByName('head.x') || null;
+  cabezaLista = false;
   clearTimeout(temporizadorCaras);
   const cara = materiales('girl_face').find(m => m.map);
   if (!cara) return;
@@ -273,8 +298,8 @@ function prepararCaras() {
           ponerCara(0);
           temporizadorCaras = setTimeout(() => { ponerCara(4); temporizadorCaras = setTimeout(siguiente, azar(110, 160)); }, azar(120, 200));
         }, azar(110, 170));
-      } else {                            // caras 3 o 4
-        ponerCara(r < .8 ? 2 : 3);
+      } else {                            // guiños, a veces mira de reojo o sonríe sola
+        ponerCara(r < .75 ? 2 : r < .82 ? 3 : r < .92 ? 6 : 7);
         temporizadorCaras = setTimeout(siguiente, azar(450, 900));
       }
     }, azar(1800, 4500));
@@ -282,9 +307,34 @@ function prepararCaras() {
   let reaccionando = false;
   carasApi = {
     reaccion(k) { clearTimeout(temporizadorCaras); reaccionando = true; ponerCara(k); },
-    soltar() { if (!reaccionando) return; reaccionando = false; clearTimeout(temporizadorCaras); temporizadorCaras = setTimeout(siguiente, 900); }
+    soltar(sonrisa) {
+      if (!reaccionando) return;
+      reaccionando = false; clearTimeout(temporizadorCaras);
+      if (sonrisa) ponerCara(7);
+      temporizadorCaras = setTimeout(siguiente, 900);
+    }
   };
   siguiente();
+}
+// Cabeza viva: mira al pincel mientras pintas y, si no, mira a su alrededor cada tanto (hueso head.x del modelo)
+let cabeza = null, cabezaLista = false, mirarSola = {x: 0, y: 0}, proximaMirada = 0;
+const cabezaBase = new THREE.Quaternion(), giroCabeza = new THREE.Quaternion(), mirada = new THREE.Euler(), vCabeza = new THREE.Vector3();
+function moverCabeza(dt, animo) {
+  if (!cabeza) return;
+  if (animo || !cabezaLista) { cabezaBase.copy(cabeza.quaternion); cabezaLista = true; } // la animación ya la puso en su pose
+  else cabeza.quaternion.copy(cabezaBase);
+  let tx = mirarSola.x, ty = mirarSola.y;
+  if (mirarA) {
+    const d = mirarA.clone().sub(figura.worldToLocal(cabeza.getWorldPosition(vCabeza)));
+    ty = THREE.MathUtils.clamp(-d.x * .9, -.6, .6); // the bone turns the other way round
+    tx = THREE.MathUtils.clamp(-d.y * .45, -.1, .45);
+  } else if (performance.now() > proximaMirada) {
+    proximaMirada = performance.now() + 2000 + Math.random() * 3500;
+    mirarSola = Math.random() < .4 ? {x: 0, y: 0} : {x: (Math.random() - .4) * .25, y: (Math.random() - .5) * .7};
+  }
+  const f = Math.min(1, dt * 6);
+  mirada.set(mirada.x + (tx - mirada.x) * f, mirada.y + (ty - mirada.y) * f, 0);
+  cabeza.quaternion.multiply(giroCabeza.setFromEuler(mirada));
 }
 
 // Costuras: alrededor de cada pieza de la textura hay fondo, y la tarjeta de video lo mezcla en los bordes.
@@ -381,7 +431,13 @@ function leerGLB(buf) {
     } catch (e) { mal(e); } finally { window.createImageBitmap = cib; }
   });
 }
-document.getElementById('borrar').onclick = borrar;
+document.getElementById('borrar').onclick = () => {
+  borrar();
+  if (!carasApi) return; // sorpresa y después contenta, como recién bañada
+  carasApi.reaccion(1);
+  clearTimeout(reaccionRopa);
+  reaccionRopa = setTimeout(() => { carasApi.reaccion(7); reaccionRopa = setTimeout(() => soltarReaccion(false), 900); }, 500);
+};
 for (const id of ['remera', 'short']) document.getElementById(id).onclick = e => {
   const on = !e.currentTarget.classList.contains('on');
   e.currentTarget.classList.toggle('on', on);
@@ -390,7 +446,7 @@ for (const id of ['remera', 'short']) document.getElementById(id).onclick = e =>
   proxies = null;
   // Reacción al vestirla o desvestirla
   const cara = {remera: on ? 7 : 5, short: on ? 2 : 1}[id]; // poner remera: contenta · quitar: enojada · poner short: guiño · quitar: asombro
-  if (carasApi) { carasApi.reaccion(cara); clearTimeout(reaccionRopa); reaccionRopa = setTimeout(soltarReaccion, 1500); }
+  if (carasApi) { carasApi.reaccion(cara); clearTimeout(reaccionRopa); reaccionRopa = setTimeout(() => soltarReaccion(false), 1500); }
 };
 let reaccionRopa = null;
 let pausado = false;
@@ -599,6 +655,7 @@ function moverTexto(x, y) {
   const q = puntoEn(x, y);
   if (!q) return; // fuera de la figura: no queda texto si se suelta ahí
   estamparTexto(q, activo.texto);
+  reaccionar(q);
 }
 
 // Un trazo: un solo rayo por movimiento y estampas intermedias en 3D entre el punto anterior y el nuevo
@@ -615,6 +672,7 @@ function pintarHasta(x, y) {
     }
   }
   estampar(q);
+  reaccionar(q);
   ultimo = q;
 }
 
@@ -705,7 +763,7 @@ vista.addEventListener('pointermove', e => {
 for (const ev of ['pointerup','pointercancel']) vista.addEventListener(ev, e => {
   punteros.delete(e.pointerId);
   if (punteros.size < 2) pellizco = null;
-  if (activo && e.pointerId === activo.id) activo = null;
+  if (activo && e.pointerId === activo.id) { if (activo.modo === 'pintar' || activo.modo === 'texto') soltarReaccion(); activo = null; }
 });
 
 // Resolución baja (~330 líneas, como la PS1) escalada con píxeles nítidos
@@ -723,7 +781,9 @@ let antes = performance.now(), enVista = true;
 function cuadro() {
   const ahora = performance.now(), dt = Math.min((ahora - antes) / 1000, .1);
   antes = ahora;
-  if (mezclador && !pausado && !(activo && (activo.modo === 'pintar' || activo.modo === 'texto'))) mezclador.update(dt); // se queda quieta mientras pintas
+  const animo = !!mezclador && !pausado && !(activo && (activo.modo === 'pintar' || activo.modo === 'texto')); // se queda quieta mientras pintas
+  if (animo) mezclador.update(dt);
+  moverCabeza(dt, animo);
   volcarCapas();
   renderer.render(scene, camera);
 }
