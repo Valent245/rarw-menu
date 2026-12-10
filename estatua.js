@@ -253,21 +253,6 @@ function mostrar(raiz, {girar = 0, clips = []} = {}) {
 const materiales = nombreMat => piezas.flatMap(p => [].concat(p.material)).filter(m => m.name.startsWith(nombreMat));
 // Expresiones automáticas: casi siempre la cara 1, y cada tanto un parpadeo (cara 5) o un guiño (caras 3 y 4)
 let temporizadorCaras = null, carasApi = null;
-// Reacción mientras se pinta: la cara depende de la zona del cuerpo
-function reaccionar(q) {
-  if (!carasApi) return;
-  if (!q.visto) return;
-  const pF = figura.worldToLocal(q.visto.p.clone());
-  const nF = q.visto.n.clone().transformDirection(new THREE.Matrix4().copy(figura.matrixWorld).invert());
-  const x = Math.abs(pF.x), y = pF.y; // la figura mide de -1,3 (pies) a 1,45 (cabeza)
-  let k;
-  if (y > .8) k = nF.z > .3 && y < 1.25 ? 5 : 7;   // cara: enojada · pelo: contenta
-  else if (x > .33 && y > -.35) k = 6;               // brazos y manos: mira
-  else if (y > .3) k = 1;                            // pecho: sorpresa
-  else if (y > -.15) k = 1;                          // cadera: asombro
-  else k = 2;                                        // piernas y pies: guiño
-  carasApi.reaccion(k);
-}
 function soltarReaccion() { if (carasApi) carasApi.soltar(); }
 function prepararCaras() {
   carasApi = null;
@@ -421,21 +406,11 @@ fetch('estatua.glb').then(r => { if (!r.ok) throw new Error(r.status); return r.
 // ---------- Colores ----------
 const color = new THREE.Color('#e53935');
 let colorBytes = [0xe5, 0x39, 0x35];
-const colores = ['#e53935','#fdd835','#43a047','#1e88e5','#8e24aa','#2a2140','#ffffff','#f4a6b0'];
-function elegir(hex, boton) {
+function elegir(hex) {
   color.set(hex);
   if (borrando) ponerBorrador(false); // elegir un color vuelve al pincel
   colorBytes = [parseInt(hex.slice(1,3),16), parseInt(hex.slice(3,5),16), parseInt(hex.slice(5,7),16)];
-  document.querySelectorAll('.c').forEach(b => b.classList.toggle('on', b === boton));
 }
-colores.forEach((hex, i) => {
-  const b = document.createElement('button');
-  b.className = 'c' + (i ? '' : ' on');
-  b.style.background = hex;
-  b.setAttribute('aria-label', 'Color ' + hex);
-  b.onclick = () => elegir(hex, b);
-  document.getElementById('colores').appendChild(b);
-});
 document.getElementById('libre').oninput = e => elegir(e.target.value);
 
 // ---------- Pintar y girar ----------
@@ -624,7 +599,6 @@ function moverTexto(x, y) {
   const q = puntoEn(x, y);
   if (!q) return; // fuera de la figura: no queda texto si se suelta ahí
   estamparTexto(q, activo.texto);
-  reaccionar(q);
 }
 
 // Un trazo: un solo rayo por movimiento y estampas intermedias en 3D entre el punto anterior y el nuevo
@@ -641,7 +615,6 @@ function pintarHasta(x, y) {
     }
   }
   estampar(q);
-  reaccionar(q);
   ultimo = q;
 }
 
@@ -732,7 +705,7 @@ vista.addEventListener('pointermove', e => {
 for (const ev of ['pointerup','pointercancel']) vista.addEventListener(ev, e => {
   punteros.delete(e.pointerId);
   if (punteros.size < 2) pellizco = null;
-  if (activo && e.pointerId === activo.id) { if (activo.modo === 'pintar' || activo.modo === 'texto') soltarReaccion(); activo = null; }
+  if (activo && e.pointerId === activo.id) activo = null;
 });
 
 // Resolución baja (~330 líneas, como la PS1) escalada con píxeles nítidos

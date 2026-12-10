@@ -48,12 +48,10 @@
   .b { font: inherit; font-size: 13px; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px;
        background: var(--tg-theme-secondary-bg-color, #f2f2f6); color: inherit; }
   .b.on { background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
-  .c { width: 36px; height: 36px; border-radius: 8px; border: 2px solid rgba(128,128,128,.4); padding: 0; }
-  .c.on { outline: 3px solid var(--tg-theme-button-color, #2481cc); outline-offset: 2px; }
-  #libre { width: 44px; height: 38px; border: 0; background: none; padding: 0; }
+  #libre { width: 64px; height: 40px; border: 0; background: none; padding: 0; }
   #filaTexto { display: flex; width: 100%; }
   #textoValor { font: inherit; flex: 1; padding: 10px; border-radius: 8px; border: 1px solid rgba(128,128,128,.3); background: transparent; color: inherit; }
-  #barra label { padding: 0; font-size: 13px; width: 100%; justify-content: center; }
+  #barra label { padding: 0; font-size: 13px; width: 100%; justify-content: center; border-top: 0; }
   #tam { flex: 1; max-width: 260px; height: 32px; }
 </style>
 </head>
@@ -75,8 +73,7 @@
       <button type="button" class="b" id="borrar">Borrar todo</button>
     </div>
     <div id="filaTexto" hidden><input id="textoValor" maxlength="40" placeholder="Escribe y toca la figura" aria-label="Texto a poner"></div>
-    <span id="colores" style="display:contents"></span>
-    <input type="color" id="libre" value="#ff7a00" aria-label="Otro color">
+    <label>Color <input type="color" id="libre" value="#e53935"></label>
     <label>Pincel <input type="range" id="tam" min="3" max="60" value="15"></label>
   </div>
 </div>
