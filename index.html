@@ -39,6 +39,7 @@
            background: radial-gradient(circle at 50% 40%, #4a3d86, #1b163d 70%); color: #f2e8da; }
   #vista canvas { display: block; image-rendering: pixelated; }
   #ayuda { position: absolute; top: 10px; left: 8px; right: 8px; font-size: 11px; line-height: 1.5; opacity: .75; pointer-events: none; }
+  #guardado { position: absolute; left: 8px; top: 44px; font-size: 11px; color: #f2e8da; opacity: .85; pointer-events: none; }
   #estado { position: absolute; left: 12px; right: 12px; bottom: 12px; text-align: center; font-size: 12px; line-height: 1.5; pointer-events: none; }
   #estado:empty { display: none; }
   #zoom { right: 8px; }
@@ -90,6 +91,7 @@
   <div id="vista">
     <div id="ayuda">Arrastra sobre la figura para pintar · el fondo para girar · dos dedos: zoom</div>
     <div id="estado">Cargando estatua…</div>
+    <div id="guardado" hidden></div>
     <div id="zoom"><button type="button" id="masZoom" aria-label="Acercar">+</button><button type="button" id="menosZoom" aria-label="Alejar">−</button><button type="button" id="sinZoom" aria-label="Ver entero">⟲</button><button type="button" id="pausa" aria-label="Pausar la animación" hidden>⏸</button></div>
     <div id="categorias">
       <button type="button" class="on" data-cat="pincel" aria-label="Pincel y texto" title="Pincel y texto">🖌</button>
@@ -125,6 +127,9 @@ let d = null;
 try { const b = new URLSearchParams(location.search).get("d").replace(/-/g, "+").replace(/_/g, "/");
       d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b + "===".slice((b.length + 3) % 4)), c => c.charCodeAt(0))));
 } catch (e) {}
+// the statue's shared save (nube-estatua/): the bot sends its address and a signed pass for this chat
+window.RARW_NUBE = d && typeof d.n === "string" && /^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)[:\/])/.test(d.n) && typeof d.t === "string"
+  ? { url: d.n.replace(/\/+$/, ""), t: d.t } : null;
 
 const f = document.getElementById("f");
 function el(tag, props, ...hijos) { const e = Object.assign(document.createElement(tag), props); e.append(...hijos); return e; }
@@ -236,7 +241,7 @@ if (!d || !Array.isArray(d.a) || !Array.isArray(d.s)) {
 // Raise ?v= whenever estatua.js changes: Telegram may keep the old one in cache.
 if (document.getElementById("error").style.display !== "block") {
   document.getElementById("estatua").hidden = false;
-  setTimeout(() => import("./estatua.js?v=13").catch(() => {
+  setTimeout(() => import("./estatua.js?v=14").catch(() => {
     document.getElementById("estado").textContent = "No se pudo cargar la estatua.";
   }), 0);
 }

@@ -451,6 +451,7 @@ document.getElementById('siBorrar').onclick = () => {
   confirmar.hidden = true;
   actualizarAjustes();
   borrar();
+  cambio();
   if (!carasApi) return; // sorpresa y después contenta, como recién bañada
   carasApi.reaccion(1);
   clearTimeout(reaccionRopa);
@@ -461,6 +462,7 @@ function cambiarPrenda(id, e) {
   e.currentTarget.classList.toggle('on', on);
   e.currentTarget.setAttribute('aria-pressed', on);
   for (const p of piezas) if (p.userData.ropa === id) p.visible = on;
+  cambio();
   proxies = null;
   // Reacción al vestirla o desvestirla
   // poner remera: contenta · quitar: enojada · poner short: guiño · quitar: asombro · otras prendas: contenta / asombro
@@ -489,6 +491,7 @@ function ponerRopa(nombres) {
       const b = document.createElement('button');
       b.type = 'button'; b.className = 'ic on'; b.setAttribute('aria-pressed', 'true');
       b.append(col.icono, Object.assign(document.createElement('small'), {textContent: id[0].toUpperCase() + id.slice(1).replace(/_/g, ' ')}));
+      b.dataset.prenda = id;
       b.onclick = e => cambiarPrenda(id, e);
       fila.append(b);
     }
@@ -504,6 +507,7 @@ function ponerAccesorios(nombres) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'ic on'; b.setAttribute('aria-pressed', 'true');
     b.append('💍', Object.assign(document.createElement('small'), {textContent: id.slice(4).replace(/_/g, ' ')}));
+    b.dataset.prenda = id;
     b.onclick = e => cambiarPrenda(id, e);
     grupoAcc.append(b);
   }
@@ -512,6 +516,7 @@ function ponerAccesorios(nombres) {
 const botonesCat = document.querySelectorAll('#categorias button');
 // Jugar: las secciones del bot (el formulario) y el botón Enviar solo se ven ahí; lo marcado se conserva al cambiar
 function mostrarJugar(on) {
+  if (on) guardarYa(); // Enviar cierra la página: que no quede nada sin guardar
   document.getElementById('f').hidden = !on;
   const mb = window.Telegram?.WebApp?.MainButton;
   if (mb) on ? mb.show() : mb.hide();
@@ -544,6 +549,7 @@ document.getElementById('pausa').onclick = e => {
 fetch('estatua.glb').then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(async buf => {
   const raiz = await leerGLB(buf);
   if (!piezas.length) mostrar(raiz, {clips: raiz.animations});
+  if (nube) await cargarNube();
   if (estado.textContent === 'Cargando estatua…') aviso();
 }).catch(() => aviso('No se pudo cargar el personaje.'));
 
@@ -750,6 +756,7 @@ function rehacerTextos() { // la pintura sigue intacta debajo; se vuelven a esta
 let rehacerPendiente = 0;
 function programarRehacer() { // cambios en vivo desde la lista: a lo sumo un redibujo por cuadro
   if (!rehacerPendiente) rehacerPendiente = requestAnimationFrame(() => { rehacerPendiente = 0; rehacerTextos(); });
+  cambio();
 }
 function listarTextos() {
   const ul = document.getElementById('listaTextos');
@@ -762,7 +769,7 @@ function listarTextos() {
     muestra.setAttribute('aria-label', 'Color del texto ' + t.txt);
     muestra.oninput = () => { t.hex = muestra.value; t.col = [1, 3, 5].map(i => parseInt(t.hex.slice(i, i + 2), 16)); programarRehacer(); };
     b.type = 'button'; b.textContent = '🗑'; b.setAttribute('aria-label', 'Borrar el texto ' + t.txt);
-    b.onclick = () => { textos.splice(textos.indexOf(t), 1); rehacerTextos(); listarTextos(); };
+    b.onclick = () => { textos.splice(textos.indexOf(t), 1); rehacerTextos(); listarTextos(); cambio(); };
     // tamaño de este texto: se redibuja en vivo, a lo sumo una vez por cuadro
     const tam = Object.assign(document.createElement('input'), {type: 'range', min: 3, max: 12, value: t.tam});
     tam.setAttribute('aria-label', 'Tamaño del texto ' + t.txt);
@@ -896,7 +903,7 @@ for (const ev of ['pointerup','pointercancel']) vista.addEventListener(ev, e => 
   if (punteros.size < 2) pellizco = null;
   if (activo && e.pointerId === activo.id) {
     if (activo.texto?.q) { textos.push(activo.texto); listarTextos(); }
-    if (activo.modo === 'pintar' || activo.modo === 'texto') soltarReaccion();
+    if (activo.modo === 'pintar' || activo.modo === 'texto') { soltarReaccion(); cambio(); }
     activo = null;
   }
 });
@@ -930,3 +937,99 @@ bucle();
 // in Telegram, a vertical drag on the figure must not close the page
 const tg = window.Telegram?.WebApp;
 if (tg?.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes();
+
+// ---------- Nube: el muñeco (ropa, pintura y textos) se guarda y se ve igual para todos (ver nube-estatua/) ----------
+const nube = window.RARW_NUBE || null;
+let cargandoNube = !!nube, guardarTimer = 0, ultimoGuardado = 0, sinGuardar = false;
+function marcarGuardado(t) { const g = document.getElementById('guardado'); g.textContent = t; g.hidden = !t; }
+const urlEstado = () => nube.url + '/estado?t=' + encodeURIComponent(nube.t);
+const SIN_PERMISO = 'Tu acceso venció: escribí /menu al bot';
+function cambio() {
+  if (!nube || cargandoNube) return;
+  sinGuardar = true;
+  marcarGuardado('Sin guardar…');
+  clearTimeout(guardarTimer);
+  guardarTimer = setTimeout(guardar, 2500);
+}
+function guardarYa() { if (sinGuardar) { clearTimeout(guardarTimer); ultimoGuardado = 0; guardar(); } }
+document.addEventListener('visibilitychange', () => { if (document.hidden) guardarYa(); });
+const lienzoPng = document.createElement('canvas');
+lienzoPng.width = ANCHO_CAPA; lienzoPng.height = TAM_CAPA;
+function estadoActual() {
+  const ropaOff = [...new Set(piezas.filter(p => p.userData.ropa && !p.visible).map(p => p.userData.ropa))];
+  const pintura = [...capas.values()].map(c => {
+    const datos = c.pint || c.img.data; // solo la pintura: los textos van como lista
+    let algo = false;
+    for (let i = 3; i < datos.length; i += 4) if (datos[i]) { algo = true; break; }
+    if (!algo) return null;
+    lienzoPng.getContext('2d').putImageData(new ImageData(datos, ANCHO_CAPA, TAM_CAPA), 0, 0);
+    return lienzoPng.toDataURL('image/png');
+  });
+  const lista = textos.filter(t => piezas.includes(t.q.o)).map(t => ({txt: t.txt, hex: t.hex, tam: t.tam, k: t.k,
+    pi: piezas.indexOf(t.q.o), pL: t.q.pL.toArray(), nL: t.q.nL.toArray(), der: t.derW.toArray()}));
+  return {v: 1, ropaOff, textos: lista, pintura};
+}
+async function guardar() {
+  if (!sinGuardar) return;
+  const espera = ultimoGuardado + 3000 - Date.now(); // a lo sumo una escritura cada 3 s (el plan gratis tiene tope diario)
+  if (espera > 0) { guardarTimer = setTimeout(guardar, espera); return; }
+  sinGuardar = false; ultimoGuardado = Date.now();
+  marcarGuardado('Guardando…');
+  try {
+    const r = await fetch(urlEstado(), {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(estadoActual())});
+    if (r.status === 401) { marcarGuardado(SIN_PERMISO); return; }
+    if (!r.ok) throw new Error(r.status);
+    marcarGuardado(sinGuardar ? 'Sin guardar…' : 'Guardado ✓');
+  } catch (e) {
+    sinGuardar = true;
+    marcarGuardado('Sin conexión: reintento en 10 s');
+    clearTimeout(guardarTimer);
+    guardarTimer = setTimeout(guardar, 10000);
+  }
+}
+async function cargarNube() {
+  marcarGuardado('Cargando muñeco…');
+  try {
+    const r = await fetch(urlEstado());
+    if (r.status === 401) return marcarGuardado(SIN_PERMISO);
+    if (!r.ok) throw new Error(r.status);
+    const {estado} = await r.json();
+    if (estado) await aplicarEstado(estado);
+    marcarGuardado('Guardado ✓');
+  } catch (e) {
+    marcarGuardado('Sin conexión: no se pudo cargar el muñeco');
+  } finally {
+    cargandoNube = false;
+  }
+}
+async function aplicarEstado(e) {
+  const off = new Set(e.ropaOff || []);
+  for (const p of piezas) if (p.userData.ropa) p.visible = !off.has(p.userData.ropa);
+  for (const b of document.querySelectorAll('[data-prenda]')) {
+    const on = !off.has(b.dataset.prenda);
+    b.classList.toggle('on', on); b.setAttribute('aria-pressed', on);
+  }
+  proxies = null;
+  const lista = [...capas.values()];
+  await Promise.all((e.pintura || []).map(async (url, i) => {
+    const c = lista[i];
+    if (!url || !c) return;
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const ctx = lienzoPng.getContext('2d');
+    ctx.clearRect(0, 0, ANCHO_CAPA, TAM_CAPA);
+    ctx.drawImage(img, 0, 0);
+    c.img.data.set(ctx.getImageData(0, 0, ANCHO_CAPA, TAM_CAPA).data);
+    c.sucia = {...TODA};
+  }));
+  for (const t of e.textos || []) {
+    const o = piezas[t.pi];
+    if (!o) continue;
+    const rec = {txt: t.txt, hex: t.hex, col: [1, 3, 5].map(i => parseInt(t.hex.slice(i, i + 2), 16)), tam: t.tam, k: t.k,
+      derW: new THREE.Vector3().fromArray(t.der), q: {o, pL: new THREE.Vector3().fromArray(t.pL), nL: new THREE.Vector3().fromArray(t.nL)}};
+    textos.push(rec);
+    estamparTexto(rec);
+  }
+  listarTextos();
+}
