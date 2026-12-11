@@ -1038,7 +1038,7 @@ if (tg?.isVersionAtLeast?.('7.7')) tg.disableVerticalSwipes();
 // ---------- Nube: el muñeco (ropa, pintura y textos) se guarda y se ve igual para todos (ver nube-estatua/) ----------
 const nube = pantalla ? {url: '/api/mascota', t: ''} : window.RARW_NUBE || null;
 let revNube = null;
-let cargandoNube = !!nube, guardarTimer = 0, ultimoGuardado = 0, sinGuardar = false;
+let cargandoNube = !!nube, guardarTimer = 0, ultimoGuardado = 0, sinGuardar = false, guardando = false;
 function marcarGuardado(t) { const g = document.getElementById('guardado'); g.textContent = t; g.hidden = !t; }
 const urlEstado = () => nube.url + '/estado?t=' + encodeURIComponent(nube.t);
 const SIN_PERMISO = 'Tu acceso venció: escribí /menu al bot';
@@ -1071,20 +1071,23 @@ async function guardar() {
   if (!sinGuardar) return;
   const espera = ultimoGuardado + 3000 - Date.now(); // a lo sumo una escritura cada 3 s (el plan gratis tiene tope diario)
   if (espera > 0) { guardarTimer = setTimeout(guardar, espera); return; }
-  sinGuardar = false; ultimoGuardado = Date.now();
+  sinGuardar = false; ultimoGuardado = Date.now(); guardando = true;
   marcarGuardado('Guardando…');
   try {
     const r = await fetch(urlEstado(), {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(estadoActual())});
     if (r.status === 401) { marcarGuardado(SIN_PERMISO); return; }
     if (!r.ok) throw new Error(r.status);
+    revNube = (await r.json()).rev; // lo propio no se vuelve a bajar
     marcarGuardado(sinGuardar ? 'Sin guardar…' : 'Guardado ✓');
   } catch (e) {
     sinGuardar = true;
     marcarGuardado('Sin conexión: reintento en 10 s');
     clearTimeout(guardarTimer);
     guardarTimer = setTimeout(guardar, 10000);
-  }
+  } finally { guardando = false; }
 }
+// Menú: no traer lo de otros encima de algo propio (sin guardar, guardándose o con el dedo apoyado) ni con la página oculta
+const ocupado = () => !pantalla && (sinGuardar || guardando || activo || document.hidden);
 async function cargarNube() {
   marcarGuardado('Cargando muñeco…');
   try {
@@ -1099,25 +1102,27 @@ async function cargarNube() {
     marcarGuardado('Sin conexión: no se pudo cargar el muñeco');
   } finally {
     cargandoNube = false;
-    if (pantalla) { marcarGuardado(''); setInterval(seguirNube, 5000); }
+    if (pantalla) marcarGuardado('');
+    setInterval(seguirNube, 5000);
   }
 }
-// Pantalla: cada 5 s pregunta (el panel guarda 4 s: un cambio llega en menos de 10 s) si cambió; si cambió, borra y aplica el estado nuevo (mismas capas y texturas)
+// Cada 5 s pregunta si cambió (pantalla: el panel guarda 4 s; menú: directo a la nube); si cambió, borra y aplica el estado nuevo (mismas capas y texturas)
 let siguiendo = false;
 async function seguirNube() {
-  if (siguiendo) return;
+  if (siguiendo || ocupado()) return;
   siguiendo = true;
   try {
     const r = await fetch(urlEstado() + '&rev=' + encodeURIComponent(revNube));
     if (!r.ok) return;
     const d = await r.json();
-    if (d.igual || d.rev === revNube) return;
+    if (d.igual || d.rev === revNube || ocupado()) return; // ocupado: lo propio se guarda después y gana
+    cargandoNube = true;
     borrar();
     if (d.estado) await aplicarEstado(d.estado);
-    else aplicarEstado({});
+    else await aplicarEstado({});
     revNube = d.rev;
   } catch (e) { // sin red: queda como estaba y vuelve a probar en 5 s
-  } finally { siguiendo = false; }
+  } finally { siguiendo = false; if (!pantalla) cargandoNube = false; }
 }
 async function aplicarEstado(e) {
   const off = new Set(e.ropaOff || []);
